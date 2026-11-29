@@ -14,7 +14,9 @@ const { put, remove, createPhotoLostPet } = vi.hoisted(() => {
 });
 
 vi.mock("@tigrisdata/storage", () => ({ put, remove }));
-vi.mock("../src/server/services/photoPetLost.ts", () => ({ createPhotoLostPet }));
+vi.mock("../src/server/express/services/photoPetLost.ts", () => ({ createPhotoLostPet }));
+const { analizarFoto } = vi.hoisted(() => ({ analizarFoto: vi.fn() }));
+vi.mock("../src/server/express/services/analisys.ts", () => ({ analizarFoto }));
 
 import { MAX_FILE_SIZE_BYTES } from "../src/server/express/uploads/imageUpload.ts";
 import { uploadHandler } from "../src/server/functions/uploadHandler.ts";
@@ -87,9 +89,21 @@ beforeEach(() => {
   put.mockReset();
   remove.mockReset();
   createPhotoLostPet.mockReset();
+  analizarFoto.mockReset();
   createPhotoLostPet.mockResolvedValue({
     ok: true,
     photo: { id: "photo-id", petId: PET_ID, key: "photo-key", url: "https://photo" },
+  });
+  analizarFoto.mockResolvedValue({
+    esAnimal: true,
+    tipo: "perro",
+    confianzaTipo: 0.9,
+    cantidadAnimales: 1,
+    raza: "labrador retriever",
+    razasProbables: [],
+    color: "negro",
+    confianzaColor: 0.8,
+    embedding: Array.from({ length: 768 }, () => 0.1),
   });
   put.mockImplementation(async (key: string, body: Buffer, options?: { contentType?: string }) => ({
     data: {
@@ -123,11 +137,12 @@ describe("upload handler", () => {
     expect(put).toHaveBeenCalledTimes(1);
     const [key, uploadedBuffer, options] = put.mock.calls[0] ?? [];
     expect(key).toBe(`uploads/${USER_ID}/${PET_ID}/${body.filename}`);
-    expect(createPhotoLostPet).toHaveBeenCalledWith(expect.anything(), {
+    expect(createPhotoLostPet).toHaveBeenCalledWith({
       key: `uploads/${USER_ID}/${PET_ID}/${body.filename}`,
       url: `https://test-bucket.t3.storage.dev/uploads/${USER_ID}/${PET_ID}/${body.filename}`,
       petId: PET_ID,
       idUser: USER_ID,
+      embedding: Array.from({ length: 768 }, () => 0.1),
     });
     expect(Buffer.isBuffer(uploadedBuffer)).toBe(true);
     expect(options).toMatchObject({
@@ -140,6 +155,7 @@ describe("upload handler", () => {
         endpoint: "https://t3.storage.dev",
       },
     });
+    expect(analizarFoto).toHaveBeenCalledWith(expect.any(Blob), { conEmbedding: true });
   });
 
   it("sube una imagen válida por el servidor standalone", async () => {
@@ -162,11 +178,12 @@ describe("upload handler", () => {
         `https://test-bucket.t3.storage.dev/uploads/${USER_ID}/${PET_ID}/${body.filename}`,
       );
       expect(put).toHaveBeenCalledTimes(1);
-      expect(createPhotoLostPet).toHaveBeenCalledWith(expect.anything(), {
+      expect(createPhotoLostPet).toHaveBeenCalledWith({
         key: `uploads/${USER_ID}/${PET_ID}/${body.filename}`,
         url: `https://test-bucket.t3.storage.dev/uploads/${USER_ID}/${PET_ID}/${body.filename}`,
         petId: PET_ID,
         idUser: USER_ID,
+        embedding: Array.from({ length: 768 }, () => 0.1),
       });
     } finally {
       await standalone.close();

@@ -88,7 +88,14 @@ describe("PetLost mutations", () => {
       url: "https://bucket/uploads/key.png",
     };
     const create = vi.fn().mockResolvedValue(photo);
-    const context = { db: { photoPetLost: { create } } } as unknown as MyContext;
+    const context = {
+      db: {
+        photoPetLost: { create },
+        $transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+          fn({ photoPetLost: { create } }),
+        ),
+      },
+    } as unknown as MyContext;
     const input = { key: photo.key, url: photo.url, petId: pet.id };
 
     const created = await createPhotoLostPet({}, { input }, context, {} as never);

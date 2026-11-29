@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { deleteImage, uploadImage, type UploadedImage } from "../../infrastructure/tigris.ts";
+import { analizarFoto } from "../services/analisys.ts";
 import { createPhotoLostPet } from "../services/photoPetLost.ts";
+import { AppError, attempt, ErrorResult, Errors, toErrorResult } from "../../../helpers/errors.ts";
 
 export const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 export const MAX_REQUEST_SIZE_BYTES = MAX_FILE_SIZE_BYTES + 1024 * 1024;
@@ -22,6 +24,14 @@ export type ImageUploadInput = {
   idPet: string;
 };
 
+type ImageUploadResult =
+  | {
+      ok: true;
+      status: 201;
+      body: { filename: string; key: string; url: string; size: number; mimetype: string };
+    }
+  | ErrorResult;
+
 export type UploadedImageMetadata = {
   filename: string;
   key: string;
@@ -29,10 +39,6 @@ export type UploadedImageMetadata = {
   size: number;
   mimetype: string;
 };
-
-export type ImageUploadResult =
-  | { ok: true; status: 201; body: UploadedImageMetadata }
-  | { ok: false; status: 400 | 404 | 500; error: string };
 
 function sniffImageMimeType(buffer: Buffer): string | undefined {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
@@ -102,9 +108,7 @@ async function removeUploadedImage(key: string): Promise<void> {
 export async function processImageUpload(input: ImageUploadInput): Promise<ImageUploadResult> {
   const validation = validateImageInput(input);
   if (!validation.ok) {
-    console.log(
-      `[upload] rejected size=${input.buffer.length} mimetype=${input.mimetype || "unknown"} reason=${validation.error}`,
-    );
+    console.log(`[upload] rejected reason=${validation.error}`);
     return { ok: false, status: 400, error: validation.error };
   }
 
@@ -112,59 +116,68 @@ export async function processImageUpload(input: ImageUploadInput): Promise<Image
   const key = `uploads/${input.idUser}/${input.idPet}/${filename}`;
   const startedAt = Date.now();
 
-  console.log(
-    `[upload] start key=${key} size=${input.buffer.length} mimetype=${validation.mimetype}`,
-  );
+  let uploaded: UploadedImage | undefined;
 
-  let uploaded: UploadedImage;
   try {
-    uploaded = await uploadImage(key, input.buffer, validation.mimetype);
-  } catch (error) {
-    console.error(
-      `[upload] storage failure key=${key} size=${input.buffer.length} mimetype=${validation.mimetype} durationMs=${Date.now() - startedAt}`,
-      error,
+    // 1. Análisis
+    const analysis = await attempt(
+      () =>
+        analizarFoto(new Blob([new Uint8Array(input.buffer)], { type: validation.mimetype }), {
+          conEmbedding: true,
+        }),
+      (cause) => Errors.upstream("No se pudo analizar la imagen", cause),
     );
-    return { ok: false, status: 500, error: "No se pudo guardar el archivo" };
-  }
 
-  let persisted: Awaited<ReturnType<typeof createPhotoLostPet>>;
-  try {
-    persisted = await createPhotoLostPet({
-      key: uploaded.key,
-      url: uploaded.url,
-      petId: input.idPet,
-      idUser: input.idUser,
-    });
-  } catch (error) {
-    console.error(
-      `[upload] persistence failure key=${uploaded.key} durationMs=${Date.now() - startedAt}`,
-      error,
+    if (!analysis.esAnimal) {
+      throw Errors.unprocessable("La imagen no contiene un animal");
+    }
+
+    // 2. Storage
+    uploaded = await attempt(
+      () => uploadImage(key, input.buffer, validation.mimetype),
+      (cause) => Errors.internal("No se pudo guardar el archivo", cause),
     );
-    await removeUploadedImage(uploaded.key);
-    return { ok: false, status: 500, error: "No se pudo guardar el archivo" };
-  }
 
-  if (!persisted.ok) {
+    // 3. Base de datos
+    const persisted = await attempt(
+      () =>
+        createPhotoLostPet({
+          key: uploaded!.key,
+          url: uploaded!.url,
+          petId: input.idPet,
+          idUser: input.idUser,
+          embedding: analysis.embedding,
+        }),
+      (cause) => Errors.internal("No se pudo guardar el archivo", cause),
+    );
+
+    if (!persisted.ok) {
+      throw new AppError(persisted.status, persisted.error);
+    }
+
     console.log(
-      `[upload] rejected status=${persisted.status} key=${uploaded.key} reason=${persisted.error}`,
+      `[upload] success key=${uploaded.key} photoId=${persisted.photo.id} durationMs=${Date.now() - startedAt}`,
     );
-    await removeUploadedImage(uploaded.key);
-    return { ok: false, status: persisted.status, error: persisted.error };
+
+    return {
+      ok: true,
+      status: 201,
+      body: {
+        filename,
+        key: uploaded.key,
+        url: uploaded.url,
+        size: uploaded.size,
+        mimetype: uploaded.mimetype,
+      },
+    };
+  } catch (error) {
+    // Único punto de limpieza y de mapeo de errores
+    if (uploaded) {
+      await removeUploadedImage(uploaded.key).catch((e) =>
+        console.error(`[upload] cleanup failure key=${uploaded!.key}`, e),
+      );
+    }
+    console.error(`[upload] failure key=${key} durationMs=${Date.now() - startedAt}`, error);
+    return toErrorResult(error, "No se pudo guardar el archivo");
   }
-
-  console.log(
-    `[upload] success key=${uploaded.key} photoId=${persisted.photo.id} size=${uploaded.size} mimetype=${uploaded.mimetype} durationMs=${Date.now() - startedAt}`,
-  );
-
-  return {
-    ok: true,
-    status: 201,
-    body: {
-      filename,
-      key: uploaded.key,
-      url: uploaded.url,
-      size: uploaded.size,
-      mimetype: uploaded.mimetype,
-    },
-  };
 }

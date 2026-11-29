@@ -19,9 +19,13 @@ const PHOTO = {
 function createDb(pet: { userId: string } | null = { userId: USER_ID }) {
   const findUnique = vi.fn().mockResolvedValue(pet);
   const create = vi.fn().mockResolvedValue(PHOTO);
+  const transaction = vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+    fn({ photoPetLost: { create }, $executeRaw: vi.fn() }),
+  );
   const db = {
     petLost: { findUnique },
     photoPetLost: { create },
+    $transaction: transaction,
   } as unknown as PrismaClient;
 
   return { findUnique, create, db };
@@ -33,7 +37,7 @@ describe("createPhotoLostPet", () => {
   it("crea la foto cuando la mascota pertenece al usuario", async () => {
     const { findUnique, create, db } = createDb();
 
-    const result = await createPhotoLostPet(db, { ...input, idUser: USER_ID });
+    const result = await createPhotoLostPet({ ...input, idUser: USER_ID }, db);
 
     expect(result).toEqual({ ok: true, photo: PHOTO });
     expect(findUnique).toHaveBeenCalledWith({
@@ -46,7 +50,7 @@ describe("createPhotoLostPet", () => {
   it("no verifica el dueño cuando no se pasa idUser", async () => {
     const { findUnique, create, db } = createDb();
 
-    const result = await createPhotoLostPet(db, input);
+    const result = await createPhotoLostPet(input, db);
 
     expect(result).toEqual({ ok: true, photo: PHOTO });
     expect(findUnique).not.toHaveBeenCalled();
@@ -56,7 +60,7 @@ describe("createPhotoLostPet", () => {
   it("rechaza una mascota inexistente", async () => {
     const { create, db } = createDb(null);
 
-    const result = await createPhotoLostPet(db, { ...input, idUser: USER_ID });
+    const result = await createPhotoLostPet({ ...input, idUser: USER_ID }, db);
 
     expect(result).toMatchObject({ ok: false, status: 404 });
     expect(create).not.toHaveBeenCalled();
@@ -65,7 +69,7 @@ describe("createPhotoLostPet", () => {
   it("rechaza una mascota de otro usuario", async () => {
     const { create, db } = createDb({ userId: OTHER_USER_ID });
 
-    const result = await createPhotoLostPet(db, { ...input, idUser: USER_ID });
+    const result = await createPhotoLostPet({ ...input, idUser: USER_ID }, db);
 
     expect(result).toMatchObject({ ok: false, status: 400 });
     expect(create).not.toHaveBeenCalled();
@@ -74,7 +78,7 @@ describe("createPhotoLostPet", () => {
   it("rechaza datos inválidos sin tocar la base de datos", async () => {
     const { findUnique, create, db } = createDb();
 
-    const result = await createPhotoLostPet(db, { ...input, petId: "1", idUser: USER_ID });
+    const result = await createPhotoLostPet({ ...input, petId: "1", idUser: USER_ID }, db);
 
     expect(result).toMatchObject({ ok: false, status: 400 });
     if (!result.ok) {

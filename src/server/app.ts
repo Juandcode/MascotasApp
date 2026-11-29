@@ -10,6 +10,7 @@ import express, {
 } from "express";
 import { readFileSync } from "node:fs";
 import { type Server, createServer } from "node:http";
+import { loadVisionModels } from "./infrastructure/vision.ts";
 import type { MyContext } from "./context.ts";
 import { graphqlLoggingPlugin } from "./graphql/loggingPlugin.ts";
 import { resolvers } from "./graphql/index.ts";
@@ -26,6 +27,13 @@ export type ServerApp = {
 };
 
 export async function createServerApp(): Promise<ServerApp> {
+
+  // Vision models warm-up: loaded once at startup, retried lazily if it fails.
+  // void loadVisionModels().catch((error: unknown) => {
+  //   console.error("[startup] vision models failed to load", error);
+  // });
+  await loadVisionModels();
+
   const app = express();
   const httpServer = createServer(app);
 

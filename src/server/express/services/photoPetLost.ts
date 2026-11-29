@@ -10,6 +10,7 @@ export const CreatePhotoLostPetSchema = z.object({
 
 export type CreatePhotoLostPetInput = z.infer<typeof CreatePhotoLostPetSchema> & {
   idUser?: string;
+  embedding?: number[];
 };
 
 export type PhotoPetLostWithPet = PhotoPetLost & { petLost: PetLost };
@@ -53,9 +54,27 @@ export async function createPhotoLostPet(
     }
   }
 
-  const photo = await db.photoPetLost.create({
-    data: parsed.data,
-    include: { petLost: true },
+  // const photo = await db.photoPetLost.create({
+  //   data: parsed.data,
+  //   include: { petLost: true },
+  // });
+
+  const photo = await db.$transaction(async (tx) => {
+    const created = await tx.photoPetLost.create({
+      data: parsed.data,
+      include: { petLost: true },
+    });
+
+    if (input.embedding) {
+      const vector = `[${input.embedding.join(",")}]`;
+      await tx.$executeRaw`
+      UPDATE "photopet_lost"
+      SET "embedding" = ${vector}::vector
+      WHERE "id" = ${created.id}
+    `;
+    }
+
+    return created;
   });
 
   return { ok: true, photo };
