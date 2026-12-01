@@ -5,6 +5,7 @@ import { graphqlLoggingPlugin } from "../graphql/loggingPlugin.ts";
 import { resolvers } from "../graphql/index.ts";
 import { prisma } from "../infrastructure/prisma.ts";
 import type { MyContext } from "../context.ts";
+import { logger } from "../../helpers/logger.ts";
 
 const typeDefs = readFileSync(new URL("../graphql/schema.graphql", import.meta.url), "utf-8");
 const server = new ApolloServer<MyContext>({
@@ -13,7 +14,7 @@ const server = new ApolloServer<MyContext>({
   plugins: [graphqlLoggingPlugin],
 });
 
-console.log("[functions] Apollo Server configured for Azure Functions");
+logger.log("[functions] Apollo Server configured for Azure Functions");
 
 export const graphqlHandler = startServerAndCreateHandler(
   server as unknown as Parameters<typeof startServerAndCreateHandler>[0],

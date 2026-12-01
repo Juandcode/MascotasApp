@@ -1,5 +1,6 @@
 import { app } from "@azure/functions";
 import { uploadHandler } from "./uploadHandler.ts";
+import { logger } from "../../helpers/logger.ts";
 
 app.http("upload", {
   methods: ["POST"],
@@ -8,4 +9,4 @@ app.http("upload", {
   handler: uploadHandler,
 });
 
-console.log("[functions] upload function registered");
+logger.log("[functions] upload function registered");

@@ -51,6 +51,12 @@ pnpm azure:dev        # build + func start
 
 ## Architecture
 
+- `src/helpers/logger.ts`: shared `logger` (`debug`/`info`/`warn`/`error`, with
+  `log` as an alias for `info`) that reads the `ENVIRONMENT` environment variable:
+  when it is `dev`, absolutely all logs are emitted; for any other value (e.g.
+  `prod`), only the least sensitive logs are emitted. It writes through
+  `console.log`/`console.error` with prefixes (`[http]`, `[graphql]`, `[upload]`,
+  `[startup]`, `[functions]`).
 - `main.ts`: bootstrap only. Loads `src/server/config.ts`, calls
   `createServerApp()` from `src/server/app.ts`, starts the HTTP listener, logs
   startup, and handles `SIGINT`/`SIGTERM`. Do not add application logic here.
@@ -91,7 +97,7 @@ pnpm azure:dev        # build + func start
   (zod validation, optional pet-ownership check, Prisma insert). Used by the
   upload endpoint and the `createPhotoLostPet` mutation.
 - `src/server/graphql/loggingPlugin.ts`: Apollo plugin that logs operation start,
-  duration, and error codes with `console.log`/`console.error`.
+  duration, and error codes through the shared `logger` (`src/helpers/logger.ts`).
 - `src/server/graphql/schema.graphql`: GraphQL SDL, the source of truth
   (includes `scalar DateTime`).
 - `src/server/graphql/index.ts`: resolver map (`Query`, `Mutation`, `DateTime`)
@@ -161,10 +167,15 @@ object. Both transports share the same validation, upload, and persistence code.
 - Keep upload validation in `src/server/express/uploads/imageUpload.ts`; both
   the Express router and the Azure Functions adapter must use it instead of
   duplicating rules.
-- Logs use `console.log`/`console.error` with prefixes (`[http]`,
-  `[graphql]`, `[upload]`, `[startup]`, `[functions]`) so Azure Functions can
-  forward them to Application Insights. Log request metadata, durations, and
-  error codes/summaries, never credentials, file contents, or client filenames.
+- Logs go through the shared `logger` (`src/helpers/logger.ts`). The logger reads
+  the `ENVIRONMENT` environment variable and decides how much output to emit:
+  when it is `dev`, absolutely all logs are emitted (debug, info, warn, and
+  error levels); when it is set to any other value (e.g. `prod`), only the least
+  sensitive logs are emitted. It writes through `console.log`/`console.error` with
+  prefixes (`[http]`, `[graphql]`, `[upload]`, `[startup]`, `[functions]`) so
+  Azure Functions can forward them to Application Insights. Log request metadata,
+  durations, and error codes/summaries, never credentials, file contents, or
+  client filenames.
 - Follow ESLint rules (`no-unused-vars` ignores arguments that start with `_`).
 
 ## Secrets and configuration
@@ -175,6 +186,9 @@ object. Both transports share the same validation, upload, and persistence code.
 - `APPLICATIONINSIGHTS_CONNECTION_STRING` is optional; when configured in
   Azure Functions the host sends console logs to Application Insights without
   an SDK.
+- `ENVIRONMENT` (optional): controls log verbosity. Set it to `dev` to show
+  absolutely all application logs; set it to any other value (e.g. `prod`) to show
+  only the least sensitive logs.
 - `.env` and `local.settings.json` are in `.gitignore`. Never commit
   credentials or connection strings.
 - `local.settings.json` may contain a real `DATABASE_URL` and real `S3_*`

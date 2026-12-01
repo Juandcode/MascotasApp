@@ -7,6 +7,7 @@ import {
   UPLOAD_FIELD,
   processImageUpload,
 } from "./imageUpload.ts";
+import { logger } from "../../../helpers/logger.ts";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -20,7 +21,7 @@ uploadRouter.post(
   (request, response, next) => {
     const contentLength = Number(request.headers["content-length"] ?? "0");
     if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_SIZE_BYTES) {
-      console.log(
+      logger.log(
         `[upload] rejected status=400 reason=content-length contentLength=${contentLength}`,
       );
       response.status(400).json({ error: "El archivo supera el máximo de 15 MB" });
@@ -34,7 +35,7 @@ uploadRouter.post(
 
     const parsedIdUser = z.uuid().safeParse(request.params.idUser);
     if (!parsedIdUser.success) {
-      console.log(
+      logger.log(
         `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=invalid-id-user`,
       );
       response.status(400).json({ error: "El id de usuario no es válido" });
@@ -43,7 +44,7 @@ uploadRouter.post(
 
     const parsedIdPet = z.uuid().safeParse(request.params.idPet);
     if (!parsedIdPet.success) {
-      console.log(
+      logger.log(
         `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=invalid-id-pet`,
       );
       response.status(400).json({ error: "El id de mascota no es válido" });
@@ -53,7 +54,7 @@ uploadRouter.post(
     const file = request.file;
 
     if (!file) {
-      console.log(
+      logger.log(
         `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=missing-file`,
       );
       response.status(400).json({ error: `Debes enviar un archivo en el campo "${UPLOAD_FIELD}"` });
@@ -67,7 +68,7 @@ uploadRouter.post(
       idPet: parsedIdPet.data,
     });
 
-    console.log(`[upload] response status=${result.status} durationMs=${Date.now() - startedAt}`);
+    logger.log(`[upload] response status=${result.status} durationMs=${Date.now() - startedAt}`);
 
     if (!result.ok) {
       response.status(result.status).json({ error: result.error });
@@ -84,11 +85,11 @@ uploadRouter.use((error: unknown, _request: Request, response: Response, _next: 
       error.code === "LIMIT_FILE_SIZE"
         ? "El archivo supera el máximo de 15 MB"
         : "Formulario multipart inválido";
-    console.log(`[upload] rejected status=400 reason=${error.code}`);
+    logger.log(`[upload] rejected status=400 reason=${error.code}`);
     response.status(400).json({ error: message });
     return;
   }
 
-  console.error("[upload] parser failure", error);
+  logger.error("[upload] parser failure", error);
   response.status(400).json({ error: "Formulario multipart inválido" });
 });

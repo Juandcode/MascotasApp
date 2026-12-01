@@ -3,6 +3,7 @@ import { deleteImage, uploadImage, type UploadedImage } from "../../infrastructu
 import { analizarFoto } from "../services/analisys.ts";
 import { createPhotoLostPet } from "../services/photoPetLost.ts";
 import { AppError, attempt, ErrorResult, Errors, toErrorResult } from "../../../helpers/errors.ts";
+import { logger } from "../../../helpers/logger.ts";
 
 export const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 export const MAX_REQUEST_SIZE_BYTES = MAX_FILE_SIZE_BYTES + 1024 * 1024;
@@ -99,16 +100,16 @@ function formatUploadDate(date: Date): string {
 async function removeUploadedImage(key: string): Promise<void> {
   try {
     await deleteImage(key);
-    console.log(`[upload] rollback key=${key}`);
+    logger.log(`[upload] rollback key=${key}`);
   } catch (error) {
-    console.error(`[upload] rollback failure key=${key}`, error);
+    logger.error(`[upload] rollback failure key=${key}`, error);
   }
 }
 
 export async function processImageUpload(input: ImageUploadInput): Promise<ImageUploadResult> {
   const validation = validateImageInput(input);
   if (!validation.ok) {
-    console.log(`[upload] rejected reason=${validation.error}`);
+    logger.log(`[upload] rejected reason=${validation.error}`);
     return { ok: false, status: 400, error: validation.error };
   }
 
@@ -155,7 +156,7 @@ export async function processImageUpload(input: ImageUploadInput): Promise<Image
       throw new AppError(persisted.status, persisted.error);
     }
 
-    console.log(
+    logger.log(
       `[upload] success key=${uploaded.key} photoId=${persisted.photo.id} durationMs=${Date.now() - startedAt}`,
     );
 
@@ -174,10 +175,10 @@ export async function processImageUpload(input: ImageUploadInput): Promise<Image
     // Único punto de limpieza y de mapeo de errores
     if (uploaded) {
       await removeUploadedImage(uploaded.key).catch((e) =>
-        console.error(`[upload] cleanup failure key=${uploaded!.key}`, e),
+        logger.error(`[upload] cleanup failure key=${uploaded!.key}`, e),
       );
     }
-    console.error(`[upload] failure key=${key} durationMs=${Date.now() - startedAt}`, error);
+    logger.error(`[upload] failure key=${key} durationMs=${Date.now() - startedAt}`, error);
     return toErrorResult(error, "No se pudo guardar el archivo");
   }
 }

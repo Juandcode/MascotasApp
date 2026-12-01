@@ -32,6 +32,9 @@ generated with GraphQL Code Generator.
 backendmascotas/
 ├── main.ts                      # Bootstrap: config, listen, graceful shutdown
 ├── src/
+│   ├── helpers/
+│   │   ├── errors.ts            # AppError / ErrorResult / Errors / attempt / toErrorResult
+│   │   └── logger.ts            # Gated logger (emits only when the `dev` env var is set)
 │   ├── server/
 │   │   ├── app.ts               # Express + Apollo composition (createServerApp)
 │   │   ├── config.ts            # Server config validation (PORT, uploads)
@@ -40,7 +43,7 @@ backendmascotas/
 │   │   │   ├── schema.graphql   # GraphQL SDL (source of truth, DateTime scalar)
 │   │   │   ├── schema.ts        # Legacy commented-out typeDefs (unused)
 │   │   │   ├── index.ts         # Resolver map + DateTimeResolver
-│   │   │   ├── loggingPlugin.ts # Apollo plugin for console/App Insights logs
+│   │   │   ├── loggingPlugin.ts # Apollo plugin for shared logger / App Insights logs
 │   │   │   ├── queries/PetQuery.ts  # getPets / getPet (context.db.petLost)
 │   │   │   ├── queries/UserQuery.ts # getUsers / getUser (context.db.user)
 │   │   │   ├── mutations/PetMutation.ts  # createLostPet / createPhotoLostPet
@@ -145,6 +148,8 @@ S3_ENDPOINT=https://t3.storage.dev
 S3_BUCKET=tu-bucket
 S3_ACCESS_KEY_ID=tu-access-key
 S3_SECRET_ACCESS_KEY=tu-secret-key
+
+ENVIRONMENT=dev
 ```
 
 - `src/server/infrastructure/prisma.ts` throws if `DATABASE_URL` is not set.
@@ -156,6 +161,9 @@ S3_SECRET_ACCESS_KEY=tu-secret-key
 - `APPLICATIONINSIGHTS_CONNECTION_STRING` is optional. When set in Azure
   Functions, the host forwards `console.log`/`console.error` output to
   Application Insights; no SDK is required in this project.
+- `ENVIRONMENT` (optional): controls log verbosity. Set it to `dev` to show
+  absolutely all application logs; set it to any other value (e.g. `prod`) to show
+  only the least sensitive logs.
 - To run Azure Functions locally, `local.settings.json` must include the same
   variables inside `Values`. This file is in `.gitignore` because it can
   contain credentials.
@@ -439,9 +447,17 @@ composes Express, Apollo, middleware, and routes.
 
 ### Logs and Application Insights
 
-The standalone server and the Azure Functions handlers log with
-`console.log`/`console.error` using prefixes such as `[http]`, `[graphql]`,
-`[upload]`, and `[startup]`. In Azure Functions, set
+All application logs go through the shared logger in
+`src/helpers/logger.ts`. The logger reads the `ENVIRONMENT` environment variable
+and decides how much output to emit:
+
+- When `ENVIRONMENT=dev`, the logger emits **absolutely all** application logs
+  (debug, info, warn, and error levels).
+- When `ENVIRONMENT` is set to any other value (e.g. `ENVIRONMENT=prod`), the
+  logger emits **only the least sensitive logs**.
+
+The logger uses `console.log`/`console.error` with prefixes such as `[http]`,
+`[graphql]`, `[upload]`, `[startup]`, and `[functions]`. In Azure Functions, set
 `APPLICATIONINSIGHTS_CONNECTION_STRING` in the Function App settings and the
 host will send those logs to Application Insights. No extra SDK or code is
 required.

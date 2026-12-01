@@ -6,6 +6,7 @@ import {
   UPLOAD_FIELD,
   processImageUpload,
 } from "../express/uploads/imageUpload.ts";
+import { logger } from "../../helpers/logger.ts";
 
 function badRequest(error: string): HttpResponseInit {
   return { status: 400, jsonBody: { error } };
@@ -17,12 +18,12 @@ function isFile(value: unknown): value is File {
 
 export const uploadHandler: HttpHandler = async (request, context) => {
   const startedAt = Date.now();
-  console.log(
+  logger.log(
     `[http] upload method=${request.method} path=${request.url.split("?")[0]} invocationId=${context.invocationId} contentLength=${request.headers.get("content-length") ?? "unknown"}`,
   );
 
   const reject = (error: string): HttpResponseInit => {
-    console.log(
+    logger.log(
       `[http] upload rejected status=400 invocationId=${context.invocationId} durationMs=${Date.now() - startedAt} reason=${error}`,
     );
     return badRequest(error);
@@ -76,7 +77,7 @@ export const uploadHandler: HttpHandler = async (request, context) => {
     idPet: parsedIdPet.data,
   });
 
-  console.log(
+  logger.log(
     `[http] upload response status=${result.status} invocationId=${context.invocationId} durationMs=${Date.now() - startedAt}`,
   );
 

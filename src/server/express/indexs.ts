@@ -6,6 +6,7 @@ import { expressMiddleware } from "@as-integrations/express5";
 import { prisma } from "../infrastructure/prisma.js";
 import type { ApolloServer } from "@apollo/server";
 import { MyContext } from "../context.js";
+import { logger } from "../../helpers/logger.js";
 
 function resolveErrorStatus(error: unknown): number {
   if (
@@ -31,7 +32,7 @@ export const createHttpServer = (
   app.use(cors());
   app.use(express.json());
   app.use((request, _response, next) => {
-    console.log(`[http] ${request.method} ${request.path}`);
+    logger.log(`[http] ${request.method} ${request.path}`);
     next();
   });
   app.get("/health", (_request, response) => {
@@ -51,9 +52,9 @@ export const createHttpServer = (
     const status = resolveErrorStatus(error);
 
     if (status >= 500) {
-      console.error(`[http] unhandled error status=${status}`, error);
+      logger.error(`[http] unhandled error status=${status}`, error);
     } else {
-      console.log(`[http] request error status=${status}`);
+      logger.log(`[http] request error status=${status}`);
     }
 
     if (response.headersSent) {

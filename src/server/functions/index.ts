@@ -1,4 +1,5 @@
 import "./graphql.ts";
 import "./upload.ts";
+import { logger } from "../../helpers/logger.ts";
 
-console.log("[functions] GraphQL and upload functions are ready");
+logger.log("[functions] GraphQL and upload functions are ready");

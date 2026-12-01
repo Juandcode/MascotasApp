@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../generated/prisma/client.ts";
+import { logger } from "../../helpers/logger.ts";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -22,6 +23,6 @@ export const prisma = new PrismaClient({
 });
 
 prisma.$on("query", (e) => {
-  console.log("SQL:", e.query);
-  console.log("Parámetros:", e.params);
+  logger.debug("SQL:", e.query);
+  logger.debug("Parámetros:", e.params);
 });
