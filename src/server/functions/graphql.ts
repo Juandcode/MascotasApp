@@ -1,5 +1,6 @@
 import { app, type HttpHandler } from "@azure/functions";
 import { graphqlHandler } from "./handler.ts";
+import { guardRequest } from "./requestGuard.ts";
 import { logger } from "../../helpers/logger.ts";
 
 const handler: HttpHandler = async (request, context) => {
@@ -9,6 +10,15 @@ const handler: HttpHandler = async (request, context) => {
   );
 
   try {
+    const guard = await guardRequest(request, { limiter: "graphql", requireAuth: false });
+
+    if (!guard.ok) {
+      logger.log(
+        `[http] graphql rejected status=${guard.response.status ?? 401} invocationId=${context.invocationId} durationMs=${Date.now() - startedAt}`,
+      );
+      return guard.response;
+    }
+
     const response = await graphqlHandler(request, context);
 
     logger.log(

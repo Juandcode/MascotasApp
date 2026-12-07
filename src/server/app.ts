@@ -16,7 +16,7 @@ import { graphqlLoggingPlugin } from "./graphql/loggingPlugin.ts";
 import { resolvers } from "./graphql/index.ts";
 // import { prisma } from "./infrastructure/prisma.ts";
 // import { uploadRouter } from "./uploads/uploadRouter.ts";
-import { createHttpServer } from "./express/indexs.js";
+import { createHttpServer } from "./express/indexs.ts";
 
 const typeDefs = readFileSync(new URL("./graphql/schema.graphql", import.meta.url), "utf-8");
 

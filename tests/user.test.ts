@@ -12,7 +12,9 @@ const user = {
   pets: [],
 };
 
-function createContext() {
+const auth = { userId: "user_test", sessionId: "sess_test", claims: {} };
+
+function createContext(authenticated = true) {
   const delegate = {
     findMany: vi.fn().mockResolvedValue([user]),
     findUnique: vi.fn().mockResolvedValue(user),
@@ -21,6 +23,7 @@ function createContext() {
 
   const context = {
     db: { user: delegate as unknown as UserDelegate },
+    auth: authenticated ? auth : null,
   } as MyContext;
 
   return { delegate, context };
@@ -48,6 +51,15 @@ describe("User queries", () => {
       include: { pets: true },
     });
   });
+
+  it("rejects users without an authenticated user", async () => {
+    const { delegate, context } = createContext(false);
+
+    await expect(async () => getUsers({}, {}, context, {} as never)).rejects.toMatchObject({
+      extensions: { code: "UNAUTHENTICATED" },
+    });
+    expect(delegate.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("User mutations", () => {
@@ -61,5 +73,14 @@ describe("User mutations", () => {
       data: input,
       include: { pets: true },
     });
+  });
+
+  it("rejects createUser without an authenticated user", async () => {
+    const { delegate, context } = createContext(false);
+
+    await expect(async () =>
+      createUser({}, { input: { name: "Ana" } }, context, {} as never),
+    ).rejects.toMatchObject({ extensions: { code: "UNAUTHENTICATED" } });
+    expect(delegate.create).not.toHaveBeenCalled();
   });
 });

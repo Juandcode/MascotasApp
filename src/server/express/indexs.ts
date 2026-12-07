@@ -1,12 +1,24 @@
 import type { Server } from "node:http";
-import cors from "cors";
-import { uploadRouter } from "./uploads/uploadRouter.js";
+import cors, { type CorsOptions } from "cors";
 import express, { Express, NextFunction, Request, Response } from "express";
 import { expressMiddleware } from "@as-integrations/express5";
-import { prisma } from "../infrastructure/prisma.js";
 import type { ApolloServer } from "@apollo/server";
-import { MyContext } from "../context.js";
-import { logger } from "../../helpers/logger.js";
+import { uploadRouter } from "./uploads/uploadRouter.ts";
+import { prisma } from "../infrastructure/prisma.ts";
+import type { MyContext } from "../context.ts";
+import { logger } from "../../helpers/logger.ts";
+import { clerkAuthMiddleware } from "./authMiddleware.ts";
+import { rateLimitMiddleware } from "./rateLimitMiddleware.ts";
+
+const corsOptions: CorsOptions = {
+  maxAge: 86_400,
+  exposedHeaders: [
+    "Retry-After",
+    "X-RateLimit-Limit",
+    "X-RateLimit-Remaining",
+    "X-RateLimit-Reset",
+  ],
+};
 
 function resolveErrorStatus(error: unknown): number {
   if (
@@ -29,8 +41,10 @@ export const createHttpServer = (
   app: Express,
 ) => {
   app.disable("x-powered-by");
-  app.use(cors());
-  app.use(express.json());
+  // Confía en el primer proxy (Azure/ingress) para resolver la IP real.
+  app.set("trust proxy", 1);
+  app.use(cors(corsOptions));
+  app.use(express.json({ limit: "1mb" }));
   app.use((request, _response, next) => {
     logger.log(`[http] ${request.method} ${request.path}`);
     next();
@@ -38,14 +52,19 @@ export const createHttpServer = (
   app.get("/health", (_request, response) => {
     response.status(200).json({ status: "ok" });
   });
-  app.use("/api/upload", uploadRouter);
-  app.use(express.json({ limit: "50mb" }));
+  app.use(
+    "/api/upload",
+    rateLimitMiddleware("upload"),
+    clerkAuthMiddleware,
+    uploadRouter,
+  );
   app.use(
     "/graphql",
-    cors(),
-    express.json(),
+    express.json({ limit: "1mb" }),
+    rateLimitMiddleware("graphql"),
+    clerkAuthMiddleware,
     expressMiddleware(apolloServer, {
-      context: async () => ({ db: prisma }),
+      context: async ({ req }) => ({ db: prisma, auth: req.auth ?? null }),
     }),
   );
   app.use((error: unknown, _request: Request, response: Response, next: NextFunction) => {

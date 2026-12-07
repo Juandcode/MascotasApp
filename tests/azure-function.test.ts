@@ -24,4 +24,19 @@ describe("Azure Functions GraphQL handler", () => {
       data: { __typename: "Query" },
     });
   });
+
+  it("rejects protected queries without a token", async () => {
+    const request = new Request("http://localhost/api/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "{ users { id } }" }),
+    });
+
+    const response = await graphqlHandler(request as never, context);
+    const body = JSON.parse(response.body as string) as {
+      errors: Array<{ extensions: { code: string } }>;
+    };
+
+    expect(body.errors[0]?.extensions.code).toBe("UNAUTHENTICATED");
+  });
 });

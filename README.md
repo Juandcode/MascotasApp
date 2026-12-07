@@ -21,6 +21,8 @@ generated with GraphQL Code Generator.
 | ORM / database  | Prisma 7 (`prisma-client`, ESM) + `@prisma/adapter-pg`        |
 | Database        | PostgreSQL                                                    |
 | Object storage  | Tigris (`@tigrisdata/storage`, S3-compatible)                 |
+| Auth            | Clerk (`@clerk/backend` token verification)                   |
+| Rate limiting   | In-memory fixed window (`src/server/security/rateLimit.ts`)   |
 | Serverless      | Azure Functions 4 (`@azure/functions`)                        |
 | Tests           | Vitest                                                        |
 | Linter          | ESLint + typescript-eslint                                    |
@@ -37,8 +39,13 @@ backendmascotas/
 │   │   └── logger.ts            # Gated logger (emits only when the `dev` env var is set)
 │   ├── server/
 │   │   ├── app.ts               # Express + Apollo composition (createServerApp)
-│   │   ├── config.ts            # Server config validation (PORT, uploads)
+│   │   ├── config.ts            # Server config validation (PORT, uploads, Clerk)
 │   │   ├── context.ts           # GraphQL context type (MyContext)
+│   │   ├── auth/
+│   │   │   ├── clerk.ts         # Bearer token read + Clerk verification (AuthUser)
+│   │   │   └── requireAuth.ts   # Resolver guard (GraphQLError UNAUTHENTICATED)
+│   │   ├── security/
+│   │   │   └── rateLimit.ts     # Per-IP fixed-window limiter + config
 │   │   ├── graphql/
 │   │   │   ├── schema.graphql   # GraphQL SDL (source of truth, DateTime scalar)
 │   │   │   ├── schema.ts        # Legacy commented-out typeDefs (unused)
@@ -55,13 +62,17 @@ backendmascotas/
 │   │   │   └── tigris.ts        # Tigris upload/delete helpers (S3-compatible bucket)
 │   │   ├── express/
 │   │   │   ├── indexs.ts        # createHttpServer: middleware, health, routes
+│   │   │   ├── authMiddleware.ts    # Verifies the Bearer token per request
+│   │   │   ├── rateLimitMiddleware.ts # Applies the per-IP limiter
+│   │   │   ├── express.d.ts     # Adds `auth` to Express.Request
 │   │   │   └── uploads/
 │   │   │       ├── imageUpload.ts   # Validation, Tigris upload, PhotoPetLost insert
 │   │   │       └── uploadRouter.ts  # Standalone POST /api/upload/:idUser/:idPet route
 │   │   └── functions/
 │   │       ├── index.ts         # Azure Functions entrypoint (registers both functions)
-│   │       ├── handler.ts       # Loads the SDL and supplies the Prisma context
+│   │       ├── handler.ts       # Loads the SDL and supplies the Prisma + auth context
 │   │       ├── graphql.ts       # HTTP function definition "graphql"
+│   │       ├── requestGuard.ts  # Azure rate limit + Clerk auth guard
 │   │       ├── uploadHandler.ts # Azure HTTP adapter for the shared upload logic
 │   │       └── upload.ts        # HTTP function definition "upload"
 │   └── generated/
@@ -74,8 +85,10 @@ backendmascotas/
 │   └── copy-sdl.mjs             # Copies schema.graphql into dist/ during build
 ├── tests/
 │   ├── pet.test.ts              # Unit tests for PetLost queries/mutations
-│   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
 │   ├── user.test.ts             # Unit tests for user queries/mutations
+│   ├── auth.test.ts             # Token parsing/verification tests
+│   ├── rateLimit.test.ts        # Rate limiter tests
+│   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
 │   ├── upload.test.ts           # Unit tests for the upload endpoint
 │   └── azure-function.test.ts   # HTTP handler integration test
 ├── codegen.yml                  # GraphQL Code Generator configuration
@@ -144,15 +157,34 @@ Create a `.env` file at the repository root (it is not committed):
 ```env
 DATABASE_URL=postgres://usuario:password@host:5432/mascotas?sslmode=require
 
+# Clerk (backend only; never ship the secret key in the mobile app)
+CLERK_SECRET_KEY=sk_test_tu-secret-key
+# CLERK_AUTHORIZED_PARTIES=https://app.example.com,https://admin.example.com
+
 S3_ENDPOINT=https://t3.storage.dev
 S3_BUCKET=tu-bucket
 S3_ACCESS_KEY_ID=tu-access-key
 S3_SECRET_ACCESS_KEY=tu-secret-key
 
+# Rate limits (per client IP)
+RATE_LIMIT_ENABLED=true
+RATE_LIMIT_GRAPHQL_PER_SECOND=20
+RATE_LIMIT_GRAPHQL_PER_MINUTE=300
+RATE_LIMIT_UPLOAD_PER_MINUTE=10
+
 ENVIRONMENT=dev
 ```
 
 - `src/server/infrastructure/prisma.ts` throws if `DATABASE_URL` is not set.
+- `CLERK_SECRET_KEY` is required for authentication and is verified with
+  `@clerk/backend`. Keep it on the backend only: the React Native app must use
+  the Clerk **publishable** key, never the secret key.
+- `CLERK_AUTHORIZED_PARTIES` (optional, comma-separated) restricts which frontend
+  origins may issue session tokens. Set it to the origins of your apps.
+- `RATE_LIMIT_ENABLED` (default `true`), `RATE_LIMIT_GRAPHQL_PER_SECOND`
+  (default `20`), `RATE_LIMIT_GRAPHQL_PER_MINUTE` (default `300`), and
+  `RATE_LIMIT_UPLOAD_PER_MINUTE` (default `10`) tune the per-IP limits. Set
+  `RATE_LIMIT_ENABLED=false` only for local experiments.
 - `prisma7.config.ts` reads `DATABASE_URL` through `env()` and is loaded
   automatically by Prisma.
 - `src/server/infrastructure/tigris.ts` reads the `S3_*` variables lazily. `S3_ENDPOINT` defaults to
@@ -334,10 +366,13 @@ Notes:
 
 - `DateTime` is implemented with `DateTimeResolver` from `graphql-scalars` and
   is serialized as an ISO-8601 string.
-- Resolvers receive the GraphQL context `MyContext` (`{ db: PrismaClient }`,
-  declared in `src/server/context.ts`) and query through `context.db.petLost`
-  or `context.db.user`. They do not import `prisma` directly. Both
-  `src/server/app.ts` and the Azure Functions handler supply `{ db: prisma }`.
+- Resolvers receive the GraphQL context `MyContext`
+  (`{ db: PrismaClient; auth: AuthUser | null }`, declared in
+  `src/server/context.ts`) and query through `context.db.petLost` or
+  `context.db.user`. They do not import `prisma` directly. Both
+  `src/server/app.ts` and the Azure Functions handler supply `{ db: prisma, auth }`.
+- `pets` and `pet` are public. `users`, `user`, and every mutation require a
+  verified Clerk token (see [Authentication](#authentication-clerk)).
 - `getPets` sorts by `createdAt` descending and includes each pet's user.
 - `getPet` validates `id` as a UUID and throws a `GraphQLError` with code
   `BAD_USER_INPUT` when it is not valid.
@@ -351,6 +386,47 @@ Notes:
   endpoint through `src/server/express/services`.
 - Resolver signatures are typed from the generated `QueryResolvers` /
   `MutationResolvers`, so run `pnpm generate` after changing the SDL.
+
+## Authentication (Clerk)
+
+The API verifies Clerk session tokens from the `Authorization` header:
+
+```http
+Authorization: Bearer <clerk-session-token>
+```
+
+- `src/server/auth/clerk.ts` extracts the token and verifies it with
+  `@clerk/backend` `verifyToken` (using `CLERK_SECRET_KEY`, and optionally
+  `CLERK_AUTHORIZED_PARTIES`). The verified `sub` becomes `auth.userId`.
+- Anonymous requests are allowed for `pets` and `pet`; they are rejected with
+  GraphQL code `UNAUTHENTICATED` (HTTP 401) for `users`, `user`, and every
+  mutation. `POST /api/upload/:idUser/:idPet` also requires a valid token.
+- A malformed, expired, or invalid token is rejected with HTTP `401` even on
+  public queries, so a client should not send stale tokens.
+- In the React Native app, obtain the token with Clerk (for example
+  `const token = await getToken()` from `useAuth()`) and pass it in the Apollo
+  `Authorization` header. The app must only use the Clerk **publishable** key;
+  `CLERK_SECRET_KEY` stays in the backend.
+- The Clerk `sub` (`user_...`) is not the same as the local `User.id` (a UUID).
+  If you need per-user ownership in the database, add a `clerkId` column and map
+  it when creating users; today the upload route still validates ownership with
+  the `idUser` path parameter.
+
+## Rate limiting
+
+Every GraphQL and upload request is rate limited per client IP before the token
+is verified, so a client cannot saturate Clerk verification or the database:
+
+| Endpoint            | Default burst | Default sustained | Env vars                                            |
+| ------------------- | ------------- | ----------------- | --------------------------------------------------- |
+| `/graphql`          | 20 req/s      | 300 req/min       | `RATE_LIMIT_GRAPHQL_PER_SECOND`, `..._PER_MINUTE`   |
+| `/api/upload/...`   | —             | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                      |
+
+Blocked requests return `429` with `Retry-After` and `X-RateLimit-*` headers.
+Set `RATE_LIMIT_ENABLED=false` to disable the limiter locally. The limiter is an
+in-memory fixed window (`src/server/security/rateLimit.ts`), so each process or
+Azure Functions instance counts independently; for a strict global limit across
+instances, put a shared store (Redis) or the platform's API Management in front.
 
 ## File uploads
 
@@ -389,6 +465,7 @@ Standalone server:
 
 ```bash
 curl -X POST "http://localhost:5000/api/upload/<user-uuid>/<pet-uuid>" \
+  -H "Authorization: Bearer <clerk-token>" \
   -F "file=@mascota.png"
 ```
 
@@ -396,6 +473,7 @@ Azure Functions:
 
 ```bash
 curl -X POST "http://localhost:7071/api/upload/<user-uuid>/<pet-uuid>?code=<function-key>" \
+  -H "Authorization: Bearer <clerk-token>" \
   -F "file=@mascota.png"
 ```
 
@@ -476,16 +554,20 @@ pnpm test
 ```
 
 Tests live in `tests/`. `pet.test.ts` and `user.test.ts` cover the `PetLost` and
-`User` queries and mutations with a mocked `{ db }` context, `upload.test.ts`
-covers image validation, storage, and the standalone Express route with a
-mocked `@tigrisdata/storage` client, and `azure-function.test.ts` sends a real
-GraphQL request through the Functions handler.
+`User` queries and mutations with a mocked `{ db, auth }` context (including
+`UNAUTHENTICATED` cases), `auth.test.ts` covers token parsing and Clerk
+verification with a mocked `verifyToken`, `rateLimit.test.ts` covers the fixed
+window limiter, `upload.test.ts` covers image validation, storage, auth, and the
+standalone Express route with a mocked `@tigrisdata/storage` client, and
+`azure-function.test.ts` sends a real GraphQL request through the Functions
+handler.
 
 ## Deploying to Azure Functions
 
 1. Build: `pnpm build`. This compiles to `dist/` and copies the SDL to
    `dist/src/server/graphql/schema.graphql`.
-2. Set `DATABASE_URL`, the `S3_*` variables, and (optionally)
+2. Set `DATABASE_URL`, `CLERK_SECRET_KEY`, the `S3_*` variables, and (optionally)
+   `CLERK_AUTHORIZED_PARTIES`, `RATE_LIMIT_*`, and
    `APPLICATIONINSIGHTS_CONNECTION_STRING` in the Function App configuration.
    The handler creates the Prisma client and exposes it to resolvers through
    the GraphQL context; the upload endpoint uses Tigris.
@@ -529,3 +611,8 @@ GraphQL request through the Functions handler.
   (vector) column remains unset until an embedding pipeline is added.
 - `azure-functions-core-tools` downloads the Core Tools binary on its first
   run; the first `func start` can take a while.
+- The rate limiter is in-memory and per instance. Behind multiple instances or
+  Azure Functions scale-out, use a shared store (for example Redis) or the
+  platform's API Management for a global limit.
+- Clerk `sub` (`user_...`) is not the local `User.id` UUID. Until a `clerkId`
+  column is added, ownership checks keep using the `idUser` path parameter.

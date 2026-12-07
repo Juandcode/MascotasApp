@@ -1,6 +1,7 @@
 import type { MutationResolvers } from "../../../generated/graphql.js";
 import { z } from "zod";
 import { GraphQLError } from "graphql";
+import { requireAuth } from "../../auth/requireAuth.ts";
 import { createPhotoLostPet as createPhotoLostPetRecord } from "../../express/services/photoPetLost.ts";
 
 const CreateLostPetSchema = z.object({
@@ -12,6 +13,8 @@ const CreateLostPetSchema = z.object({
 });
 
 const createLostPet: MutationResolvers["createLostPet"] = async (_, args, contextValue) => {
+  requireAuth(contextValue.auth);
+
   const parsed = CreateLostPetSchema.safeParse(args.input);
 
   if (!parsed.success) {
@@ -34,6 +37,8 @@ const createPhotoLostPet: MutationResolvers["createPhotoLostPet"] = async (
   args,
   contextValue,
 ) => {
+  requireAuth(contextValue.auth);
+
   const result = await createPhotoLostPetRecord(args.input, contextValue.db);
 
   if (!result.ok) {

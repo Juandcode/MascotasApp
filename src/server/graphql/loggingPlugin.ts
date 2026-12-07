@@ -6,8 +6,9 @@ export const graphqlLoggingPlugin: ApolloServerPlugin<MyContext> = {
   async requestDidStart(requestContext) {
     const startedAt = Date.now();
     const operationName = requestContext.request.operationName ?? "anonymous";
+    const authenticated = Boolean(requestContext.contextValue.auth);
 
-    logger.log(`[graphql] request operation=${operationName}`);
+    logger.log(`[graphql] request operation=${operationName} authenticated=${authenticated}`);
 
     return {
       async didEncounterErrors(errorContext) {

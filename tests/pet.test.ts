@@ -17,7 +17,9 @@ const pet = {
   userId: "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f",
 };
 
-function createContext() {
+const auth = { userId: "user_test", sessionId: "sess_test", claims: {} };
+
+function createContext(authenticated = true) {
   const delegate = {
     findMany: vi.fn().mockResolvedValue([pet]),
     findUnique: vi.fn().mockResolvedValue(pet),
@@ -26,6 +28,7 @@ function createContext() {
 
   const context = {
     db: { petLost: delegate as unknown as PetLostDelegate },
+    auth: authenticated ? auth : null,
   } as MyContext;
 
   return { delegate, context };
@@ -39,7 +42,7 @@ describe("PetLost queries", () => {
     expect(pets).toEqual([pet]);
     expect(delegate.findMany).toHaveBeenCalledWith({
       orderBy: { createdAt: "desc" },
-      include: { user: true },
+      include: { user: true, photos: true },
     });
   });
 
@@ -95,6 +98,7 @@ describe("PetLost mutations", () => {
           fn({ photoPetLost: { create } }),
         ),
       },
+      auth,
     } as unknown as MyContext;
     const input = { key: photo.key, url: photo.url, petId: pet.id };
 
@@ -106,7 +110,7 @@ describe("PetLost mutations", () => {
 
   it("rejects a photo with an invalid pet id", async () => {
     const create = vi.fn();
-    const context = { db: { photoPetLost: { create } } } as unknown as MyContext;
+    const context = { db: { photoPetLost: { create } }, auth } as unknown as MyContext;
 
     await expect(
       createPhotoLostPet(
@@ -116,6 +120,43 @@ describe("PetLost mutations", () => {
         {} as never,
       ),
     ).rejects.toMatchObject({ extensions: { code: "BAD_USER_INPUT" } });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("rejects createLostPet without an authenticated user", async () => {
+    const { delegate, context } = createContext(false);
+
+    await expect(
+      createLostPet(
+        {},
+        {
+          input: {
+            name: "Michi",
+            contact: null,
+            color: null,
+            race: null,
+            userId: pet.userId,
+          },
+        },
+        context,
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ extensions: { code: "UNAUTHENTICATED" } });
+    expect(delegate.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects createPhotoLostPet without an authenticated user", async () => {
+    const create = vi.fn();
+    const context = { db: { photoPetLost: { create } }, auth: null } as unknown as MyContext;
+
+    await expect(
+      createPhotoLostPet(
+        {},
+        { input: { key: "uploads/key.png", url: "https://bucket/key.png", petId: pet.id } },
+        context,
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ extensions: { code: "UNAUTHENTICATED" } });
     expect(create).not.toHaveBeenCalled();
   });
 });

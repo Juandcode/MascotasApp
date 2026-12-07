@@ -3,24 +3,37 @@ import type { HttpResponseInit } from "@azure/functions";
 import express from "express";
 import { createServer } from "node:http";
 
-const { put, remove, createPhotoLostPet } = vi.hoisted(() => {
+const { put, remove, createPhotoLostPet, resolveAuthFromHeader } = vi.hoisted(() => {
   process.env.S3_BUCKET = "test-bucket";
   process.env.S3_ACCESS_KEY_ID = "test-access-key";
   process.env.S3_SECRET_ACCESS_KEY = "test-secret-key";
   process.env.S3_ENDPOINT = "https://t3.storage.dev";
   process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/test";
+  process.env.RATE_LIMIT_UPLOAD_PER_MINUTE = "1000";
+  process.env.RATE_LIMIT_GRAPHQL_PER_SECOND = "1000";
+  process.env.RATE_LIMIT_GRAPHQL_PER_MINUTE = "1000";
 
-  return { put: vi.fn(), remove: vi.fn(), createPhotoLostPet: vi.fn() };
+  return {
+    put: vi.fn(),
+    remove: vi.fn(),
+    createPhotoLostPet: vi.fn(),
+    resolveAuthFromHeader: vi.fn(),
+  };
 });
 
 vi.mock("@tigrisdata/storage", () => ({ put, remove }));
 vi.mock("../src/server/express/services/photoPetLost.ts", () => ({ createPhotoLostPet }));
+vi.mock("../src/server/auth/clerk.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/server/auth/clerk.ts")>();
+  return { ...actual, resolveAuthFromHeader };
+});
 const { analizarFoto } = vi.hoisted(() => ({ analizarFoto: vi.fn() }));
 vi.mock("../src/server/express/services/analisys.ts", () => ({ analizarFoto }));
 
 import { MAX_FILE_SIZE_BYTES } from "../src/server/express/uploads/imageUpload.ts";
 import { uploadHandler } from "../src/server/functions/uploadHandler.ts";
 import { uploadRouter } from "../src/server/express/uploads/uploadRouter.ts";
+import { resetRateLimiters } from "../src/server/security/rateLimit.ts";
 
 type UploadResponse = {
   filename: string;
@@ -90,6 +103,13 @@ beforeEach(() => {
   remove.mockReset();
   createPhotoLostPet.mockReset();
   analizarFoto.mockReset();
+  resolveAuthFromHeader.mockReset();
+  resetRateLimiters();
+  resolveAuthFromHeader.mockResolvedValue({
+    userId: "user_test",
+    sessionId: "sess_test",
+    claims: {},
+  });
   createPhotoLostPet.mockResolvedValue({
     ok: true,
     photo: { id: "photo-id", petId: PET_ID, key: "photo-key", url: "https://photo" },
@@ -116,6 +136,19 @@ beforeEach(() => {
 });
 
 describe("upload handler", () => {
+  it("rechaza el upload sin token de autenticación", async () => {
+    resolveAuthFromHeader.mockResolvedValueOnce(null);
+    const file = new File([PNG_BYTES], "mascota.png", { type: "image/png" });
+
+    const response = (await uploadHandler(
+      uploadRequest(file) as never,
+      context,
+    )) as HttpResponseInit;
+
+    expect(response.status).toBe(401);
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("sube una imagen válida a Tigris y devuelve sus metadatos", async () => {
     const file = new File([PNG_BYTES], "mascota.png", { type: "image/png" });
 

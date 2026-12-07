@@ -7,6 +7,7 @@ import {
   processImageUpload,
 } from "../express/uploads/imageUpload.ts";
 import { logger } from "../../helpers/logger.ts";
+import { guardRequest } from "./requestGuard.ts";
 
 function badRequest(error: string): HttpResponseInit {
   return { status: 400, jsonBody: { error } };
@@ -28,6 +29,15 @@ export const uploadHandler: HttpHandler = async (request, context) => {
     );
     return badRequest(error);
   };
+
+  const guard = await guardRequest(request, { limiter: "upload", requireAuth: true });
+
+  if (!guard.ok) {
+    logger.log(
+      `[http] upload rejected status=${guard.response.status ?? 401} invocationId=${context.invocationId} durationMs=${Date.now() - startedAt}`,
+    );
+    return guard.response;
+  }
 
   const contentType = request.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().startsWith("multipart/form-data")) {

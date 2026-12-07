@@ -4,7 +4,7 @@ import { GraphQLError } from "graphql";
 import { z } from "zod";
 
 export const getPets: QueryResolvers["pets"] = (_, __, contextValue) =>
-  contextValue.db.petLost.findMany({ orderBy: { createdAt: "desc" }, include: { user: true } });
+  contextValue.db.petLost.findMany({ orderBy: { createdAt: "desc" }, include: { user: true, photos: true } });
 
 
 export const getPet: QueryResolvers["pet"] = (_, args, contextValue) => {
