@@ -1,12 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { deleteImage, uploadImage, type UploadedImage } from "../../infrastructure/tigris.ts";
-import { analizarFoto, analizarFotos, type ResultadoMultiple } from "../services/analisys.ts";
-import { createPhotoLostPet } from "../services/photoPetLost.ts";
-import { AppError, attempt, ErrorResult, Errors, toErrorResult } from "../../../helpers/errors.ts";
-import { logger } from "../../../helpers/logger.ts";
-
-import { randomUUID } from "node:crypto";
-import { deleteImage, uploadImage, type UploadedImage } from "../../infrastructure/tigris.ts";
 import {
   analizarFoto,
   analizarFotos,
@@ -22,6 +15,7 @@ import {
 } from "../services/photoPetLost.ts";
 import { AppError, attempt, ErrorResult, Errors, toErrorResult } from "../../../helpers/errors.ts";
 import { logger } from "../../../helpers/logger.ts";
+import { stripImageMetadata } from "./imageMetadata.ts";
 
 export const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 export const MAX_REQUEST_SIZE_BYTES = MAX_FILE_SIZE_BYTES + 1024 * 1024;
@@ -45,10 +39,17 @@ export type ImageUploadInput = {
 
 type ImageUploadResult =
   | {
-    ok: true;
-    status: 201;
-    body: { photoId: string; filename: string; key: string; url: string; size: number; mimetype: string };
-  }
+      ok: true;
+      status: 201;
+      body: {
+        photoId: string;
+        filename: string;
+        key: string;
+        url: string;
+        size: number;
+        mimetype: string;
+      };
+    }
   | ErrorResult;
 
 export type UploadedImageMetadata = {
@@ -108,6 +109,28 @@ function validateImageInput(
   return { ok: true, mimetype: declaredMimeType, extension };
 }
 
+/**
+ * Re-encode the image to remove EXIF/XMP/GPS metadata before analyzing and
+ * storing it. Re-validates the result so only a real image of the declared
+ * type reaches Tigris.
+ */
+async function sanitizeUpload(buffer: Buffer, mimetype: string): Promise<Buffer> {
+  const sanitized = await attempt(
+    () => stripImageMetadata(buffer, mimetype),
+    (cause) => Errors.badRequest("No se pudo procesar la imagen", cause),
+  );
+
+  if (sanitized.length === 0 || sanitized.length > MAX_FILE_SIZE_BYTES) {
+    throw Errors.badRequest("La imagen procesada supera el máximo de 15 MB");
+  }
+
+  if (sniffImageMimeType(sanitized) !== mimetype) {
+    throw Errors.internal("La imagen procesada no es válida");
+  }
+
+  return sanitized;
+}
+
 function formatUploadDate(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -138,10 +161,13 @@ export async function processImageUpload(input: ImageUploadInput): Promise<Image
   let uploaded: UploadedImage | undefined;
 
   try {
+    // 0. Limpiar metadatos (EXIF/GPS) y re-encodear antes de analizar y guardar
+    const sanitized = await sanitizeUpload(input.buffer, validation.mimetype);
+
     // 1. Análisis
     const analysis = await attempt(
       () =>
-        analizarFoto(new Blob([new Uint8Array(input.buffer)], { type: validation.mimetype }), {
+        analizarFoto(new Blob([new Uint8Array(sanitized)], { type: validation.mimetype }), {
           conEmbedding: true,
         }),
       (cause) => Errors.upstream("No se pudo analizar la imagen", cause),
@@ -168,7 +194,7 @@ export async function processImageUpload(input: ImageUploadInput): Promise<Image
 
     // 2. Storage
     uploaded = await attempt(
-      () => uploadImage(key, input.buffer, validation.mimetype),
+      () => uploadImage(key, sanitized, validation.mimetype),
       (cause) => Errors.internal("No se pudo guardar el archivo", cause),
     );
 
@@ -223,7 +249,8 @@ export async function processImageUpload(input: ImageUploadInput): Promise<Image
 // =====================================================================
 export const MAX_FILES_MULTIPLE = 6;
 export const UPLOAD_FIELD_MULTIPLE = "files";
-export const MAX_REQUEST_SIZE_BYTES_MULTIPLE = MAX_FILE_SIZE_BYTES * MAX_FILES_MULTIPLE + 1024 * 1024;
+export const MAX_REQUEST_SIZE_BYTES_MULTIPLE =
+  MAX_FILE_SIZE_BYTES * MAX_FILES_MULTIPLE + 1024 * 1024;
 
 export type MultipleImageUploadInput = {
   files: { buffer: Buffer; mimetype: string }[];
@@ -249,10 +276,10 @@ type AnalysisSummary = Pick<
 
 export type MultipleImageUploadResult =
   | {
-    ok: true;
-    status: 201;
-    body: { photos: StoredPhoto[]; skipped: SkippedPhoto[]; analysis: AnalysisSummary };
-  }
+      ok: true;
+      status: 201;
+      body: { photos: StoredPhoto[]; skipped: SkippedPhoto[]; analysis: AnalysisSummary };
+    }
   | ErrorResult;
 
 // Guarda UNA foto (storage + base de datos). Si falla la base de datos, borra el archivo subido.
@@ -332,9 +359,19 @@ export async function processImagesUpload(
       logger.log(`[upload] rejected index=${index} reason=${validation.error}`);
       return { ok: false, status: 400, error: `Foto ${index + 1}: ${validation.error}` };
     }
+
+    let sanitized: Buffer;
+    try {
+      sanitized = await sanitizeUpload(file.buffer, validation.mimetype);
+    } catch (error) {
+      const result = toErrorResult(error, "No se pudo procesar la imagen");
+      logger.log(`[upload] rejected index=${index} reason=${result.error}`);
+      return { ok: false, status: result.status, error: `Foto ${index + 1}: ${result.error}` };
+    }
+
     validas.push({
       index,
-      buffer: file.buffer,
+      buffer: sanitized,
       mimetype: validation.mimetype,
       extension: validation.extension,
     });
@@ -355,7 +392,8 @@ export async function processImagesUpload(
       throw Errors.unprocessable("Las imágenes no contienen un animal");
     }
 
-    if (analysis.fotosDescartadas.length > 0) throw Errors.internal("Las imagenes no parecen ser de la misma mascota.");
+    if (analysis.fotosDescartadas.length > 0)
+      throw Errors.internal("Las imagenes no parecen ser de la misma mascota.");
 
     // Las fotos sin animal o de otra especie se omiten (no se guardan)
     const skipped: SkippedPhoto[] = analysis.fotosDescartadas.map((d) => ({
@@ -453,8 +491,7 @@ export async function processImagesUpload(
 // Orden seguro: sube la nueva -> actualiza la base de datos -> recién ahí borra la vieja.
 // =====================================================================
 type ImageReplaceResult =
-  | { ok: true; status: 200; body: UploadedImageMetadata & { photoId: string } }
-  | ErrorResult;
+  { ok: true; status: 200; body: UploadedImageMetadata & { photoId: string } } | ErrorResult;
 
 export async function processImageReplace(
   input: ImageUploadInput & { idPhoto: string },
@@ -473,9 +510,13 @@ export async function processImageReplace(
   let uploaded: UploadedImage | undefined;
 
   try {
+    // 0. Limpiar metadatos (EXIF/GPS) y re-encodear antes de analizar y guardar
+    const sanitized = await sanitizeUpload(input.buffer, validation.mimetype);
+
     // 1. La foto debe existir y ser de esa mascota / usuario
     const found = await attempt(
-      () => findPhotoOfUserPet({ photoId: input.idPhoto, petId: input.idPet, idUser: input.idUser }),
+      () =>
+        findPhotoOfUserPet({ photoId: input.idPhoto, petId: input.idPet, idUser: input.idUser }),
       (cause) => Errors.internal("No se pudo buscar la foto", cause),
     );
     if (!found.ok) {
@@ -485,7 +526,7 @@ export async function processImageReplace(
     // 2. Analizar la foto nueva
     const analysis = await attempt(
       () =>
-        analizarFoto(new Blob([new Uint8Array(input.buffer)], { type: validation.mimetype }), {
+        analizarFoto(new Blob([new Uint8Array(sanitized)], { type: validation.mimetype }), {
           conEmbedding: true,
         }),
       (cause) => Errors.upstream("No se pudo analizar la imagen", cause),
@@ -504,15 +545,15 @@ export async function processImageReplace(
       (cause) => Errors.internal("No se pudo verificar la imagen", cause),
     );
     if (similarity !== null && similarity < UMBRAL_MISMO_ANIMAL) {
-      logger.log(`[upload] replace rejected reason=different-animal similarity=${similarity.toFixed(3)}`);
-      throw Errors.unprocessable(
-        "La imagen no parece ser de la misma mascota que las demás fotos",
+      logger.log(
+        `[upload] replace rejected reason=different-animal similarity=${similarity.toFixed(3)}`,
       );
+      throw Errors.unprocessable("La imagen no parece ser de la misma mascota que las demás fotos");
     }
 
     // 4. Subir la nueva
     uploaded = await attempt(
-      () => uploadImage(key, input.buffer, validation.mimetype),
+      () => uploadImage(key, sanitized, validation.mimetype),
       (cause) => Errors.internal("No se pudo guardar el archivo", cause),
     );
 
@@ -536,7 +577,10 @@ export async function processImageReplace(
     try {
       await deleteImage(found.photo.key);
     } catch (e) {
-      logger.error(`[upload] replace: no se pudo borrar el archivo anterior key=${found.photo.key}`, e);
+      logger.error(
+        `[upload] replace: no se pudo borrar el archivo anterior key=${found.photo.key}`,
+        e,
+      );
     }
 
     logger.log(
@@ -569,8 +613,7 @@ export async function processImageReplace(
 // Necesario cuando las fotos guardadas están mal y ya no sirven de referencia.
 // =====================================================================
 type PhotoDeleteResult =
-  | { ok: true; status: 200; body: { photoId: string; deleted: true } }
-  | ErrorResult;
+  { ok: true; status: 200; body: { photoId: string; deleted: true } } | ErrorResult;
 
 export async function processPhotoDelete(input: {
   idUser: string;

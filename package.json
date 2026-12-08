@@ -20,7 +20,9 @@
     "postinstall": "prisma generate",
     "test": "vitest run",
     "test:watch": "vitest",
-    "generate": "gql-gen --config codegen.yml"
+    "generate": "gql-gen --config codegen.yml",
+    "tigris:public": "node scripts/make-bucket-public.mjs",
+    "tigris:strip-metadata": "tsx scripts/strip-bucket-metadata.ts"
   },
   "keywords": [],
   "author": "",
@@ -73,6 +75,7 @@
     "graphql": "^16.15.0",
     "graphql-scalars": "^2.0.1",
     "multer": "^2.5.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6"
   }
 }

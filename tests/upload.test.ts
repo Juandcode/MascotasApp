@@ -1,9 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpResponseInit } from "@azure/functions";
 import express from "express";
+import sharp from "sharp";
 import { createServer } from "node:http";
 
-const { put, remove, createPhotoLostPet, resolveAuthFromHeader } = vi.hoisted(() => {
+const {
+  put,
+  remove,
+  createPhotoLostPet,
+  maxSimilarityWithPetPhotos,
+  findPhotoOfUserPet,
+  replacePhotoLostPet,
+  deletePhotoLostPet,
+  resolveAuthFromHeader,
+} = vi.hoisted(() => {
   process.env.S3_BUCKET = "test-bucket";
   process.env.S3_ACCESS_KEY_ID = "test-access-key";
   process.env.S3_SECRET_ACCESS_KEY = "test-secret-key";
@@ -17,18 +27,35 @@ const { put, remove, createPhotoLostPet, resolveAuthFromHeader } = vi.hoisted(()
     put: vi.fn(),
     remove: vi.fn(),
     createPhotoLostPet: vi.fn(),
+    maxSimilarityWithPetPhotos: vi.fn(),
+    findPhotoOfUserPet: vi.fn(),
+    replacePhotoLostPet: vi.fn(),
+    deletePhotoLostPet: vi.fn(),
     resolveAuthFromHeader: vi.fn(),
   };
 });
 
 vi.mock("@tigrisdata/storage", () => ({ put, remove }));
-vi.mock("../src/server/express/services/photoPetLost.ts", () => ({ createPhotoLostPet }));
+vi.mock("../src/server/express/services/photoPetLost.ts", () => ({
+  createPhotoLostPet,
+  maxSimilarityWithPetPhotos,
+  findPhotoOfUserPet,
+  replacePhotoLostPet,
+  deletePhotoLostPet,
+}));
 vi.mock("../src/server/auth/clerk.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/server/auth/clerk.ts")>();
   return { ...actual, resolveAuthFromHeader };
 });
-const { analizarFoto } = vi.hoisted(() => ({ analizarFoto: vi.fn() }));
-vi.mock("../src/server/express/services/analisys.ts", () => ({ analizarFoto }));
+const { analizarFoto, analizarFotos } = vi.hoisted(() => ({
+  analizarFoto: vi.fn(),
+  analizarFotos: vi.fn(),
+}));
+vi.mock("../src/server/express/services/analisys.ts", () => ({
+  analizarFoto,
+  analizarFotos,
+  UMBRAL_MISMO_ANIMAL: 0.5,
+}));
 
 import { MAX_FILE_SIZE_BYTES } from "../src/server/express/uploads/imageUpload.ts";
 import { uploadHandler } from "../src/server/functions/uploadHandler.ts";
@@ -44,11 +71,25 @@ type UploadResponse = {
   error?: string;
 };
 
-const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// A real 1x1 PNG: `sharp` decodes the sanitized upload, so a signature-only
+// buffer is no longer enough for the tests.
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
 const USER_ID = "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f";
 const PET_ID = "1b7c2d34-5e6f-4a8b-9c0d-1e2f3a4b5c6d";
 
 const context = { error: vi.fn() } as never;
+
+async function jpegWithExif(): Promise<Buffer> {
+  return sharp({
+    create: { width: 8, height: 8, channels: 3, background: { r: 10, g: 20, b: 30 } },
+  })
+    .jpeg()
+    .withExif({ IFD0: { Make: "TestPhone", Model: "TestModel" } })
+    .toBuffer();
+}
 
 function uploadRequest(file?: File): Request {
   const form = new FormData();
@@ -102,7 +143,12 @@ beforeEach(() => {
   put.mockReset();
   remove.mockReset();
   createPhotoLostPet.mockReset();
+  maxSimilarityWithPetPhotos.mockReset();
+  findPhotoOfUserPet.mockReset();
+  replacePhotoLostPet.mockReset();
+  deletePhotoLostPet.mockReset();
   analizarFoto.mockReset();
+  analizarFotos.mockReset();
   resolveAuthFromHeader.mockReset();
   resetRateLimiters();
   resolveAuthFromHeader.mockResolvedValue({
@@ -110,6 +156,7 @@ beforeEach(() => {
     sessionId: "sess_test",
     claims: {},
   });
+  maxSimilarityWithPetPhotos.mockResolvedValue(null);
   createPhotoLostPet.mockResolvedValue({
     ok: true,
     photo: { id: "photo-id", petId: PET_ID, key: "photo-key", url: "https://photo" },
@@ -164,11 +211,12 @@ describe("upload handler", () => {
     expect(body.url).toBe(
       `https://test-bucket.t3.storage.dev/uploads/${USER_ID}/${PET_ID}/${body.filename}`,
     );
-    expect(body.size).toBe(PNG_BYTES.length);
+    expect(body.size).toBeGreaterThan(0);
     expect(body.mimetype).toBe("image/png");
 
     expect(put).toHaveBeenCalledTimes(1);
     const [key, uploadedBuffer, options] = put.mock.calls[0] ?? [];
+    expect(body.size).toBe((uploadedBuffer as Buffer).length);
     expect(key).toBe(`uploads/${USER_ID}/${PET_ID}/${body.filename}`);
     expect(createPhotoLostPet).toHaveBeenCalledWith({
       key: `uploads/${USER_ID}/${PET_ID}/${body.filename}`,
@@ -189,6 +237,25 @@ describe("upload handler", () => {
       },
     });
     expect(analizarFoto).toHaveBeenCalledWith(expect.any(Blob), { conEmbedding: true });
+  });
+
+  it("elimina el EXIF antes de subir la imagen", async () => {
+    const input = await jpegWithExif();
+    expect((await sharp(input).metadata()).exif).toBeDefined();
+
+    const file = new File([input], "mascota.jpg", { type: "image/jpeg" });
+    const response = (await uploadHandler(
+      uploadRequest(file) as never,
+      context,
+    )) as HttpResponseInit;
+
+    expect(response.status).toBe(201);
+
+    const [, uploaded] = put.mock.calls[0] ?? [];
+    const stored = await sharp(uploaded as Buffer).metadata();
+
+    expect(stored.format).toBe("jpeg");
+    expect(stored.exif).toBeUndefined();
   });
 
   it("sube una imagen válida por el servidor standalone", async () => {

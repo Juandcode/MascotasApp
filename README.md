@@ -417,10 +417,10 @@ Authorization: Bearer <clerk-session-token>
 Every GraphQL and upload request is rate limited per client IP before the token
 is verified, so a client cannot saturate Clerk verification or the database:
 
-| Endpoint            | Default burst | Default sustained | Env vars                                            |
-| ------------------- | ------------- | ----------------- | --------------------------------------------------- |
-| `/graphql`          | 20 req/s      | 300 req/min       | `RATE_LIMIT_GRAPHQL_PER_SECOND`, `..._PER_MINUTE`   |
-| `/api/upload/...`   | —             | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                      |
+| Endpoint          | Default burst | Default sustained | Env vars                                          |
+| ----------------- | ------------- | ----------------- | ------------------------------------------------- |
+| `/graphql`        | 20 req/s      | 300 req/min       | `RATE_LIMIT_GRAPHQL_PER_SECOND`, `..._PER_MINUTE` |
+| `/api/upload/...` | —             | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                    |
 
 Blocked requests return `429` with `Retry-After` and `X-RateLimit-*` headers.
 Set `RATE_LIMIT_ENABLED=false` to disable the limiter locally. The limiter is an
@@ -451,8 +451,18 @@ on both the standalone Express server and the Azure Functions host.
   when the pet does not exist and `400` when it belongs to another user.
 - If the database insert fails, the uploaded object is deleted from Tigris
   before returning `500`, so no orphan objects are left behind.
-- Objects are uploaded with public access and a one-year immutable
-  `Cache-Control`; the response includes the public `url`.
+- Before analyzing and storing, every image is re-encoded with `sharp` to strip
+  EXIF/XMP/GPS metadata (and apply the EXIF orientation). Only the sanitized
+  bytes are analyzed and uploaded.
+- Objects are uploaded with public access and a one-day `Cache-Control`
+  (`public, max-age=86400`); the response includes the public `url`. The bucket
+  itself must be public too: run `pnpm tigris:public` (or set the bucket access
+  to public in the Tigris console) so the stored URLs are readable without
+  credentials.
+- Photos uploaded before metadata stripping was added may still contain EXIF.
+  Clean them in place with `pnpm tigris:strip-metadata` (dry-run) followed by
+  `pnpm tigris:strip-metadata -- --apply`. Previously cached copies may keep
+  serving the old bytes until their cache entry expires.
 - Credentials come from `S3_BUCKET`, `S3_ACCESS_KEY_ID`,
   `S3_SECRET_ACCESS_KEY`, and `S3_ENDPOINT` (see
   [Environment variables](#environment-variables)).

@@ -15,6 +15,13 @@ export type UploadedImage = {
   mimetype: string;
 };
 
+/**
+ * One day: enough for CDN/browser caching, short enough that deleting a photo
+ * stops being served soon after. `immutable` is intentionally omitted so
+ * clients revalidate after the window.
+ */
+export const UPLOAD_CACHE_CONTROL = "public, max-age=86400";
+
 function requiredEnv(name: string): string {
   const value = process.env[name];
   if (!value) {
@@ -41,7 +48,7 @@ export async function uploadImage(
     access: "public",
     allowOverwrite: false,
     contentType,
-    cacheControl: "public, max-age=31536000, immutable",
+    cacheControl: UPLOAD_CACHE_CONTROL,
     config: getTigrisConfig(),
   });
 

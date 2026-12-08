@@ -45,6 +45,8 @@ pnpm test:watch       # vitest
 pnpm generate         # GraphQL Code Generator (src/generated/graphql.ts)
 pnpm prisma:generate  # regenerates the Prisma client
 pnpm prisma:migrate   # development migrations
+pnpm tigris:public    # makes the Tigris bucket publicly readable
+pnpm tigris:strip-metadata  # strips EXIF from already uploaded images (dry-run; add --apply)
 pnpm azure:start      # func start (run `pnpm build` first)
 pnpm azure:dev        # build + func start
 ```
@@ -91,7 +93,7 @@ pnpm azure:dev        # build + func start
 - `src/server/functions/handler.ts`: shared Apollo Server with the Azure
   Functions integration (`startServerAndCreateHandler`). It resolves the SDL
   relative to its own module (`new URL("../graphql/schema.graphql",
-  import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
+import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   matching `src/server/app.ts`.
 - `src/server/functions/index.ts`: Azure Functions entrypoint (`main` in
   `package.json`); it imports `graphql.ts` and `upload.ts` so both functions
@@ -105,10 +107,13 @@ pnpm azure:dev        # build + func start
 - `src/server/functions/uploadHandler.ts`: Azure Functions adapter that validates
   `multipart/form-data` with a `file` field and delegates to
   `src/server/express/uploads/imageUpload.ts`.
+- `src/server/express/uploads/imageMetadata.ts`: re-encodes images with `sharp`
+  to strip EXIF/XMP/GPS metadata and apply the EXIF orientation before the
+  upload is analyzed or stored.
 - `src/server/express/uploads/imageUpload.ts`: shared upload validation
-  (JPEG/PNG/GIF/WebP up to 15 MB, magic bytes), Tigris upload, and the
-  `PhotoPetLost` insert. Used by both the standalone route and the Azure
-  Functions adapter.
+  (JPEG/PNG/GIF/WebP up to 15 MB, magic bytes), metadata stripping, Tigris
+  upload, and the `PhotoPetLost` insert. Used by both the standalone route and
+  the Azure Functions adapter.
 - `src/server/express/uploads/uploadRouter.ts`: Express router for
   `POST /api/upload/:idUser/:idPet`, using `multer` memory storage and the shared
   upload processor.
@@ -189,7 +194,9 @@ object. Both transports share the same validation, upload, and persistence code.
 - Do not edit `src/generated/graphql.ts`, `src/generated/prisma/`, or `dist/`.
 - Uploads: keep uploads out-of-band from GraphQL (Azure Functions only parses
   JSON bodies), accept only images up to 15 MB, verify the content signature,
-  generate UUID filenames, and never trust client filenames. The route is
+  generate UUID filenames, and never trust client filenames. Re-encode with
+  `src/server/express/uploads/imageMetadata.ts` before analyzing and storing so
+  EXIF/XMP/GPS metadata never reaches the bucket. The route is
   `POST /api/upload/:idUser/:idPet` and both ids must be UUIDs.
 - Persist `PhotoPetLost` through `src/server/express/services`; do not
   duplicate the insert in the upload handler or the mutation. If the insert
