@@ -9,10 +9,11 @@ type PetLostDelegate = PrismaClient["petLost"];
 const pet = {
   id: "0f3b9a2e-4c1d-4f7a-9e2b-1a2b3c4d5e6f",
   name: "Michi",
+  description: "Gato negro con collar rojo",
   contact: "+52 555 000 0000",
   color: "negro",
   race: "gato",
-  state: "perdido",
+  state: "LOST",
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   userId: "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f",
 };
@@ -33,6 +34,16 @@ function createContext(authenticated = true) {
 
   return { delegate, context };
 }
+
+const input = {
+  name: "Michi",
+  description: "Gato negro con collar rojo",
+  contact: "+52 555 000 0000",
+  color: "negro",
+  race: "gato",
+  status: "LOST" as const,
+  userId: pet.userId,
+};
 
 describe("PetLost queries", () => {
   it("returns pets ordered by createdAt desc", async () => {
@@ -68,19 +79,60 @@ describe("PetLost queries", () => {
 });
 
 describe("PetLost mutations", () => {
-  it("creates a lost pet with the provided input", async () => {
+  it("crea la mascota con el input y mapea status a state", async () => {
     const { delegate, context } = createContext();
-    const input = {
-      name: "Michi",
-      contact: "+52 555 000 0000",
-      color: "negro",
-      race: "gato",
-      userId: pet.userId,
-    };
+
     const created = await createLostPet({}, { input }, context, {} as never);
 
     expect(created).toEqual(pet);
-    expect(delegate.create).toHaveBeenCalledWith({ data: input, include: { user: true } });
+    expect(delegate.create).toHaveBeenCalledWith({
+      data: {
+        name: input.name,
+        description: input.description,
+        contact: input.contact,
+        color: input.color,
+        race: input.race,
+        state: "LOST",
+        userId: input.userId,
+      },
+      include: { user: true },
+    });
+  });
+
+  it("acepta status FOUND", async () => {
+    const { delegate, context } = createContext();
+
+    await createLostPet({}, { input: { ...input, status: "FOUND" } }, context, {} as never);
+
+    expect(delegate.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ state: "FOUND" }) }),
+    );
+  });
+
+  it("rechaza la entrada sin descripción", async () => {
+    const { delegate, context } = createContext();
+    const withoutDescription = {
+      name: input.name,
+      contact: input.contact,
+      color: input.color,
+      race: input.race,
+      status: input.status,
+      userId: input.userId,
+    };
+
+    await expect(
+      createLostPet({}, { input: withoutDescription as never }, context, {} as never),
+    ).rejects.toMatchObject({ extensions: { code: "BAD_USER_INPUT" } });
+    expect(delegate.create).not.toHaveBeenCalled();
+  });
+
+  it("rechaza un userId que no es UUID", async () => {
+    const { delegate, context } = createContext();
+
+    await expect(
+      createLostPet({}, { input: { ...input, userId: "1" } }, context, {} as never),
+    ).rejects.toMatchObject({ extensions: { code: "BAD_USER_INPUT" } });
+    expect(delegate.create).not.toHaveBeenCalled();
   });
 
   it("creates a photo for an existing pet", async () => {
@@ -94,18 +146,20 @@ describe("PetLost mutations", () => {
     const context = {
       db: {
         photoPetLost: { create },
-        $transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
-          fn({ photoPetLost: { create } }),
-        ),
+        $transaction: vi
+          .fn()
+          .mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
+            fn({ photoPetLost: { create } }),
+          ),
       },
       auth,
     } as unknown as MyContext;
-    const input = { key: photo.key, url: photo.url, petId: pet.id };
+    const photoInput = { key: photo.key, url: photo.url, petId: pet.id };
 
-    const created = await createPhotoLostPet({}, { input }, context, {} as never);
+    const created = await createPhotoLostPet({}, { input: photoInput }, context, {} as never);
 
     expect(created).toEqual(photo);
-    expect(create).toHaveBeenCalledWith({ data: input, include: { petLost: true } });
+    expect(create).toHaveBeenCalledWith({ data: photoInput, include: { petLost: true } });
   });
 
   it("rejects a photo with an invalid pet id", async () => {
@@ -126,22 +180,9 @@ describe("PetLost mutations", () => {
   it("rejects createLostPet without an authenticated user", async () => {
     const { delegate, context } = createContext(false);
 
-    await expect(
-      createLostPet(
-        {},
-        {
-          input: {
-            name: "Michi",
-            contact: null,
-            color: null,
-            race: null,
-            userId: pet.userId,
-          },
-        },
-        context,
-        {} as never,
-      ),
-    ).rejects.toMatchObject({ extensions: { code: "UNAUTHENTICATED" } });
+    await expect(createLostPet({}, { input }, context, {} as never)).rejects.toMatchObject({
+      extensions: { code: "UNAUTHENTICATED" },
+    });
     expect(delegate.create).not.toHaveBeenCalled();
   });
 

@@ -5,10 +5,12 @@ import { requireAuth } from "../../auth/requireAuth.ts";
 import { createPhotoLostPet as createPhotoLostPetRecord } from "../../express/services/photoPetLost.ts";
 
 const CreateLostPetSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1),
+  description: z.string().trim().min(1),
   contact: z.string().nullable().optional(),
   color: z.string().nullable().optional(),
   race: z.string().nullable().optional(),
+  status: z.enum(["LOST", "FOUND"]),
   userId: z.uuid(),
 });
 
@@ -26,8 +28,18 @@ const createLostPet: MutationResolvers["createLostPet"] = async (_, args, contex
     });
   }
 
+  const { name, description, contact, color, race, status, userId } = parsed.data;
+
   return contextValue.db.petLost.create({
-    data: parsed.data,
+    data: {
+      name,
+      description,
+      contact: contact ?? null,
+      color: color ?? null,
+      race: race ?? null,
+      state: status,
+      userId,
+    },
     include: { user: true },
   });
 };

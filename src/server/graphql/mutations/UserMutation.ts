@@ -1,11 +1,11 @@
 import type { MutationResolvers } from "../../../generated/graphql.js";
-import { requireAuth } from "../../auth/requireAuth.ts";
+import { requireCurrentUser } from "../currentUser.ts";
 
-export const createUser: MutationResolvers["createUser"] = (_, args, contextValue) => {
-  requireAuth(contextValue.auth);
-
-  return contextValue.db.user.create({
-    data: args.input,
-    include: { pets: true },
-  });
-};
+/**
+ * Aprovisiona el usuario local del token de Clerk: toma email, nombre y
+ * apellido del perfil verificado y hace upsert por email. Es el único lugar
+ * donde se crean filas de `user`; las mascotas se crean aparte con el `id`
+ * que devuelve esta mutación.
+ */
+export const createUser: MutationResolvers["createUser"] = (_, __, contextValue) =>
+  requireCurrentUser(contextValue);

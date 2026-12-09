@@ -18,6 +18,7 @@ export type Scalars = {
 export type CreateLostPetInput = {
   color?: InputMaybe<Scalars['String']['input']>;
   contact?: InputMaybe<Scalars['String']['input']>;
+  description: Scalars['String']['input'];
   name: Scalars['String']['input'];
   race?: InputMaybe<Scalars['String']['input']>;
   status: PetStatus;
@@ -28,10 +29,6 @@ export type CreatePhotoLostPetInput = {
   key: Scalars['String']['input'];
   petId: Scalars['String']['input'];
   url: Scalars['String']['input'];
-};
-
-export type CreateUserInput = {
-  name: Scalars['String']['input'];
 };
 
 export type Mutation = {
@@ -49,11 +46,6 @@ export type MutationCreateLostPetArgs = {
 
 export type MutationCreatePhotoLostPetArgs = {
   input: CreatePhotoLostPetInput;
-};
-
-
-export type MutationCreateUserArgs = {
-  input: CreateUserInput;
 };
 
 export type PetLost = {
@@ -189,7 +181,6 @@ export type ResolversTypes = ResolversObject<{
   Boolean: ResolverTypeWrapper<Scalars['Boolean']['output']>;
   CreateLostPetInput: CreateLostPetInput;
   CreatePhotoLostPetInput: CreatePhotoLostPetInput;
-  CreateUserInput: CreateUserInput;
   DateTime: ResolverTypeWrapper<Scalars['DateTime']['output']>;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
@@ -206,7 +197,6 @@ export type ResolversParentTypes = ResolversObject<{
   Boolean: Scalars['Boolean']['output'];
   CreateLostPetInput: CreateLostPetInput;
   CreatePhotoLostPetInput: CreatePhotoLostPetInput;
-  CreateUserInput: CreateUserInput;
   DateTime: Scalars['DateTime']['output'];
   ID: Scalars['ID']['output'];
   Mutation: Record<PropertyKey, never>;
@@ -224,7 +214,7 @@ export interface DateTimeScalarConfig extends GraphQLScalarTypeConfig<ResolversT
 export type MutationResolvers<ContextType = MyContext, ParentType extends ResolversParentTypes['Mutation'] = ResolversParentTypes['Mutation']> = ResolversObject<{
   createLostPet?: Resolver<ResolversTypes['PetLost'], ParentType, ContextType, RequireFields<MutationCreateLostPetArgs, 'input'>>;
   createPhotoLostPet?: Resolver<Maybe<ResolversTypes['PhotoPetLost']>, ParentType, ContextType, RequireFields<MutationCreatePhotoLostPetArgs, 'input'>>;
-  createUser?: Resolver<ResolversTypes['User'], ParentType, ContextType, RequireFields<MutationCreateUserArgs, 'input'>>;
+  createUser?: Resolver<ResolversTypes['User'], ParentType, ContextType>;
 }>;
 
 export type PetLostResolvers<ContextType = MyContext, ParentType extends ResolversParentTypes['PetLost'] = ResolversParentTypes['PetLost']> = ResolversObject<{

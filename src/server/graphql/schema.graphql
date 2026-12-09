@@ -36,6 +36,7 @@ enum PetStatus {
 }
 input CreateLostPetInput {
     name: String!
+    description: String!
     contact: String
     color: String
     race: String
@@ -49,10 +50,6 @@ input CreatePhotoLostPetInput {
     petId: String!
 }
 
-input CreateUserInput {
-    name: String!
-}
-
 type Query {
     pets: [PetLost!]!
     pet(id: ID!): PetLost
@@ -63,5 +60,6 @@ type Query {
 type Mutation {
     createLostPet(input: CreateLostPetInput!): PetLost!
     createPhotoLostPet(input: CreatePhotoLostPetInput!): PhotoPetLost
-    createUser(input: CreateUserInput!): User!
+    # Aprovisiona el usuario local desde el token de Clerk (upsert por email).
+    createUser: User!
 }

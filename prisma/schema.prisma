@@ -13,7 +13,7 @@ model User {
   id   String     @id @default(uuid())
   name String    
   lastName String @map("last_name")
-  email String
+  email String     @unique
   pets PetLost[]
 
   @@map("user")

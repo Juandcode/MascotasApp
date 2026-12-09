@@ -43,6 +43,7 @@ backendmascotas/
 │   │   ├── context.ts           # GraphQL context type (MyContext)
 │   │   ├── auth/
 │   │   │   ├── clerk.ts         # Bearer token read + Clerk verification (AuthUser)
+│   │   │   ├── clerkProfile.ts  # Verified identity -> email/first/last (claims or API)
 │   │   │   └── requireAuth.ts   # Resolver guard (GraphQLError UNAUTHENTICATED)
 │   │   ├── security/
 │   │   │   └── rateLimit.ts     # Per-IP fixed-window limiter + config
@@ -50,13 +51,12 @@ backendmascotas/
 │   │   │   ├── schema.graphql   # GraphQL SDL (source of truth, DateTime scalar)
 │   │   │   ├── schema.ts        # Legacy commented-out typeDefs (unused)
 │   │   │   ├── index.ts         # Resolver map + DateTimeResolver
+│   │   │   ├── currentUser.ts   # context.auth -> local User (get or create by email)
 │   │   │   ├── loggingPlugin.ts # Apollo plugin for shared logger / App Insights logs
 │   │   │   ├── queries/PetQuery.ts  # getPets / getPet (context.db.petLost)
 │   │   │   ├── queries/UserQuery.ts # getUsers / getUser (context.db.user)
 │   │   │   ├── mutations/PetMutation.ts  # createLostPet / createPhotoLostPet
-│   │   │   └── mutations/UserMutation.ts # createUser (context.db.user)
-│   │   ├── services/
-│   │   │   └── photoPetLost.ts  # Shared photo persistence + ownership check
+│   │   │   └── mutations/UserMutation.ts # createUser (provisions user from token)
 │   │   ├── infrastructure/
 │   │   │   ├── prisma.ts        # PrismaClient + pg adapter and .env loading
 │   │   │   └── tigris.ts        # Tigris upload/delete helpers (S3-compatible bucket)
@@ -65,7 +65,13 @@ backendmascotas/
 │   │   │   ├── authMiddleware.ts    # Verifies the Bearer token per request
 │   │   │   ├── rateLimitMiddleware.ts # Applies the per-IP limiter
 │   │   │   ├── express.d.ts     # Adds `auth` to Express.Request
+│   │   │   ├── repositories/
+│   │   │   │   └── prismaRepository.ts # Prisma data access (user upsert, photo insert)
+│   │   │   ├── services/
+│   │   │   │   ├── photoPetLost.ts  # Shared photo persistence + ownership check
+│   │   │   │   └── userAccount.ts   # Clerk profile -> local User (delegates to repository)
 │   │   │   └── uploads/
+│   │   │       ├── imageMetadata.ts # sharp re-encode: strips EXIF/XMP/GPS
 │   │   │       ├── imageUpload.ts   # Validation, Tigris upload, PhotoPetLost insert
 │   │   │       └── uploadRouter.ts  # Standalone POST /api/upload/:idUser/:idPet route
 │   │   └── functions/
@@ -87,8 +93,13 @@ backendmascotas/
 │   ├── pet.test.ts              # Unit tests for PetLost queries/mutations
 │   ├── user.test.ts             # Unit tests for user queries/mutations
 │   ├── auth.test.ts             # Token parsing/verification tests
+│   ├── authMiddleware.test.ts   # /graphql tolerates stale tokens, uploads 401
+│   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
+│   ├── userAccount.test.ts      # Local user upsert keyed by email
+│   ├── prismaRepository.test.ts # Concurrent email upsert (P2002) handling
+│   ├── imageMetadata.test.ts    # EXIF/XMP stripping with sharp
 │   ├── upload.test.ts           # Unit tests for the upload endpoint
 │   └── azure-function.test.ts   # HTTP handler integration test
 ├── codegen.yml                  # GraphQL Code Generator configuration
@@ -302,14 +313,12 @@ type PhotoPetLost {
 
 input CreateLostPetInput {
   name: String!
+  description: String!
   contact: String
   color: String
   race: String
+  status: PetStatus!
   userId: String!
-}
-
-input CreateUserInput {
-  name: String!
 }
 
 type Query {
@@ -321,7 +330,7 @@ type Query {
 
 type Mutation {
   createLostPet(input: CreateLostPetInput!): PetLost!
-  createUser(input: CreateUserInput!): User!
+  createUser: User!
 }
 ```
 
@@ -353,11 +362,34 @@ query {
 
 mutation {
   createLostPet(
-    input: { name: "Michi", contact: "+52...", color: "negro", race: "gato", userId: "<uuid>" }
+    input: {
+      name: "Michi"
+      description: "Gato negro con collar rojo"
+      contact: "+52..."
+      color: "negro"
+      race: "gato"
+      status: LOST
+      userId: "<local-user-uuid>"
+    }
   ) {
     id
     name
     state
+    user {
+      id
+      email
+    }
+  }
+}
+
+# Aprovisiona el usuario local desde el token. Devuelve el `id` que luego se
+# usa como `userId` en createLostPet.
+mutation {
+  createUser {
+    id
+    name
+    lastName
+    email
   }
 }
 ```
@@ -373,6 +405,17 @@ Notes:
   `src/server/app.ts` and the Azure Functions handler supply `{ db: prisma, auth }`.
 - `pets` and `pet` are public. `users`, `user`, and every mutation require a
   verified Clerk token (see [Authentication](#authentication-clerk)).
+- `createUser` is the only place that provisions local users: it resolves the
+  Clerk profile from the token and creates the `user` row for that email if it
+  does not exist yet, returning the row. Call it after login and use its `id` as
+  `userId` in `createLostPet`.
+  An existing account is never modified: the stored name/lastName are kept even
+  if the token sends different values (the row is created once and only read
+  afterwards). Creation is concurrency-safe: `user_email_key` is unique and
+  `findOrCreateUserByEmail` returns the winning row when a concurrent call
+  inserts the same email first.
+- `createLostPet` validates the input, maps `status` to `PetLost.state`, and
+  creates the pet with the `userId` sent by the client (call `createUser` first).
 - `getPets` sorts by `createdAt` descending and includes each pet's user.
 - `getPet` validates `id` as a UUID and throws a `GraphQLError` with code
   `BAD_USER_INPUT` when it is not valid.
@@ -399,10 +442,13 @@ Authorization: Bearer <clerk-session-token>
   `@clerk/backend` `verifyToken` (using `CLERK_SECRET_KEY`, and optionally
   `CLERK_AUTHORIZED_PARTIES`). The verified `sub` becomes `auth.userId`.
 - Anonymous requests are allowed for `pets` and `pet`; they are rejected with
-  GraphQL code `UNAUTHENTICATED` (HTTP 401) for `users`, `user`, and every
-  mutation. `POST /api/upload/:idUser/:idPet` also requires a valid token.
-- A malformed, expired, or invalid token is rejected with HTTP `401` even on
-  public queries, so a client should not send stale tokens.
+  GraphQL code `UNAUTHENTICATED` for `users`, `user`, and every mutation.
+  `POST /api/upload/:idUser/:idPet` also requires a valid token.
+- `/graphql` (both `GET` and `POST`) tolerates a malformed, expired, or invalid
+  token: the request continues as anonymous and each resolver decides through
+  `requireAuth`. That way a stale token saved by the client cannot block public
+  queries or the Apollo Sandbox. `/api/upload` stays strict and rejects with
+  HTTP `401`.
 - In the React Native app, obtain the token with Clerk (for example
   `const token = await getToken()` from `useAuth()`) and pass it in the Apollo
   `Authorization` header. The app must only use the Clerk **publishable** key;
@@ -411,6 +457,17 @@ Authorization: Bearer <clerk-session-token>
   If you need per-user ownership in the database, add a `clerkId` column and map
   it when creating users; today the upload route still validates ownership with
   the `idUser` path parameter.
+- `src/server/auth/clerkProfile.ts` turns the verified identity into
+  `{ email, firstName, lastName }`. A Clerk session token only carries `sub`,
+  `sid`, `azp`, `exp`, `iat`, `nbf` and `iss` by default, so the module reads
+  `email` / `first_name` / `last_name` from the claims when the dashboard token
+  template includes them, and otherwise falls back to the Clerk Backend API
+  (`users.getUser`) with `CLERK_SECRET_KEY`. Add the custom session token claims
+  to skip the extra network call.
+- `src/server/graphql/currentUser.ts` (`requireCurrentUser`) turns
+  `context.auth` into a local `User`: it resolves the profile and upserts `user`
+  by the unique `email`, creating the row on first use. Only the `createUser`
+  mutation calls it, so user provisioning lives in a single place.
 
 ## Rate limiting
 

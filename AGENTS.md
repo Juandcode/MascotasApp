@@ -78,8 +78,37 @@ pnpm azure:dev        # build + func start
   `AuthUser` (`userId` = Clerk `sub`, `sessionId`, verified claims) or `null`
   for anonymous requests. Throws `AuthenticationError` (HTTP 401) for invalid,
   expired, malformed, or unconfigured tokens. Never log the token or claims.
+- `src/server/express/authMiddleware.ts`: verifies the token and stores the
+  identity in `request.auth`. On `/graphql` (mounted path, `GET` and `POST`) an
+  `AuthenticationError` is ignored: the request continues as anonymous so a
+  stale token cannot block public queries or the Apollo Sandbox, and each
+  resolver decides with `requireAuth`. Any other path (e.g. `/api/upload`)
+  keeps the `401`.
 - `src/server/auth/requireAuth.ts`: `requireAuth(context.auth)` for resolvers;
   throws `GraphQLError` with code `UNAUTHENTICATED` when there is no identity.
+- `src/server/auth/clerkProfile.ts`: turns the verified identity into
+  `{ email, firstName, lastName }`. Reads `email`/`first_name`/`last_name` from
+  the token claims when the Clerk session token template includes them, and
+  otherwise calls the Clerk Backend API (`users.getUser`) with
+  `CLERK_SECRET_KEY`. Returns a `ClerkProfile`; never logs claims or the email.
+- `src/server/graphql/currentUser.ts`: `requireCurrentUser(context)` is the only
+  place the local `User` is provisioned. It resolves the profile and upserts
+  `user` by its unique `email`, so the first call creates the row. Only the
+  `createUser` mutation calls it; `createLostPet` receives `userId` from the
+  client.
+- `src/server/express/services/userAccount.ts`: `findOrCreateUserFromProfile()`
+  normalizes the email to lowercase and resolves the display name; it delegates
+  the Prisma access to the repository.
+- `src/server/express/repositories/prismaRepository.ts`: Prisma data access
+  helpers (`findOrCreateUserByEmail`, `saveLostPetPhotos`). Accepts an optional
+  `PrismaClient` so callers can pass `context.db`; defaults to the singleton.
+  `findOrCreateUserByEmail` only inserts: it uses `upsert` with `update: {}`, so
+  an existing account is never modified (no `UPDATE` is emitted) and the stored
+  name/lastName win over the token. It relies on the unique `user_email_key`:
+  Prisma's `upsert` compiles to `SELECT` + `INSERT` (not `ON CONFLICT`), so a
+  concurrent insert raises `P2002` and the repository returns the winning row
+  instead of failing. With `@prisma/adapter-pg` the constraint name comes from
+  `meta.driverAdapterError.cause.constraint`, not `meta.target`.
 - `src/server/express/authMiddleware.ts`: Express middleware that populates
   `request.auth` (declared in `src/server/express/express.d.ts`).
 - `src/server/security/rateLimit.ts`: in-memory fixed-window rate limiter with a
@@ -183,9 +212,16 @@ object. Both transports share the same validation, upload, and persistence code.
   every mutation require a verified Clerk token and call `requireAuth` before
   touching data. Uploads require a valid token too. Read the token only from
   `Authorization: Bearer <token>`; never accept it from the body or query string.
+  On `/graphql` an invalid or expired token is treated as an anonymous request
+  (resolvers still call `requireAuth`); `/api/upload` answers `401`.
+- User provisioning is exclusive to the `createUser` mutation: it calls
+  `requireCurrentUser(context)`, which resolves the Clerk profile and upserts
+  the `user` row by email. Do not create `user` rows from other resolvers or
+  handlers; `createLostPet` only consumes the `userId` sent by the client.
 - Keep token verification in `src/server/auth/clerk.ts`; do not call
-  `@clerk/backend` from resolvers or handlers. Never log tokens, claims, or the
-  Clerk secret key.
+  `@clerk/backend` from resolvers or handlers. Profile lookups belong to
+  `src/server/auth/clerkProfile.ts` (claims, then `users.getUser`). Never log
+  tokens, claims, emails, or the Clerk secret key.
 - Keep rate limiting in `src/server/security/rateLimit.ts` and apply it through
   `rateLimitMiddleware` (Express) or `guardRequest` (Azure). Do not add ad-hoc
   counters in handlers.
@@ -250,8 +286,17 @@ object. Both transports share the same validation, upload, and persistence code.
 - For auth, mock `@clerk/backend` `verifyToken` and cover valid, expired,
   invalid, and missing-secret cases (see `tests/auth.test.ts`). Do not require a
   real Clerk key or network access.
+- For the Clerk profile, mock `resolveClerkProfile` from
+  `src/server/auth/clerkProfile.ts` (with `importOriginal`) when testing
+  resolvers, and mock `createClerkClient`/`users.getUser` in
+  `tests/clerkProfile.test.ts`. The `createUser` mutation needs a `user.upsert`
+  mock in the context.
 - For rate limiting, use `RateLimiter` directly with a fake clock (`now`) and
   call `resetRateLimiters()` between tests (see `tests/rateLimit.test.ts`).
+- For the user repository, mock `user.upsert`/`user.findUnique` and throw a
+  real `Prisma.PrismaClientKnownRequestError` with code `P2002` shaped like
+  `@prisma/adapter-pg` output to cover the concurrent-insert race (see
+  `tests/prismaRepository.test.ts`).
 - For the HTTP handler, build a `Request` and assert the response (see
   `tests/azure-function.test.ts`).
 - For uploads, build a `FormData` request, set dummy `S3_*`, `DATABASE_URL`, and
@@ -327,8 +372,14 @@ delivery.
   embedding pipeline is added.
 - Azure Functions only forwards `console.*` output to Application Insights when
   `APPLICATIONINSIGHTS_CONNECTION_STRING` is configured in the Function App.
-- `azure-functions-core-tools` downloads the Core Tools binary on its first
-  run; the first `func start` can take a while.
+- Azure Functions downloads the Core Tools binary on its first run; the first
+  `func start` can take a while.
+- The local `user` row is keyed by the Clerk email (`user_email_key` unique
+  index). If a user changes their email in Clerk, a new local row is created; add
+  a `clerkId` column mapped from `AuthUser.userId` to make ownership stable.
+- Without custom Clerk session token claims, `resolveClerkProfile` makes one
+  Backend API call per `createUser` invocation. Adding `email`, `first_name` and
+  `last_name` to the session token template removes that call.
 
 ## Suggested workflow
 
