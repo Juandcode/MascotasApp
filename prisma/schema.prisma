@@ -10,8 +10,10 @@ datasource db {
 }
 
 model User {
-  id   String    @id @default(uuid())
-  name String
+  id   String     @id @default(uuid())
+  name String    
+  lastName String @map("last_name")
+  email String
   pets PetLost[]
 
   @@map("user")
@@ -25,6 +27,7 @@ enum PetStatus {
 model PetLost {
   id        String         @id @default(uuid())
   name      String
+  description String
   contact   String?
   color     String?
   race      String?

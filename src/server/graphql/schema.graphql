@@ -3,12 +3,15 @@ scalar DateTime
 type User {
     id: ID!
     name: String!
+    lastName: String!
+    email: String!
     pets: [PetLost!]!
 }
 
 type PetLost {
     id: ID!
     name: String!
+    description: String!
     contact: String
     color: String
     race: String
