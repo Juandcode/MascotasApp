@@ -68,7 +68,10 @@ describe("resolveAuthFromHeader", () => {
       sessionId: "sess_456",
       claims: { sub: "user_123", sid: "sess_456" },
     });
-    expect(verifyTokenMock).toHaveBeenCalledWith("valid-token", { secretKey: "sk_test_unit" });
+    expect(verifyTokenMock).toHaveBeenCalledWith("valid-token", {
+      secretKey: "sk_test_unit",
+      clockSkewInMs: 20000,
+    });
   });
 
   it("pasa authorizedParties cuando está configurado", async () => {
@@ -79,6 +82,7 @@ describe("resolveAuthFromHeader", () => {
 
     expect(verifyTokenMock).toHaveBeenCalledWith("valid-token", {
       secretKey: "sk_test_unit",
+      clockSkewInMs: 20000,
       authorizedParties: ["https://app.example.com", "https://admin.example.com"],
     });
   });

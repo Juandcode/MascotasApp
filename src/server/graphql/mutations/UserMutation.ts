@@ -1,5 +1,5 @@
 import type { MutationResolvers } from "../../../generated/graphql.js";
-import { requireCurrentUser } from "../currentUser.ts";
+import { requireCurrentUser } from "../../auth/currentUser.ts";
 
 /**
  * Aprovisiona el usuario local del token de Clerk: toma email, nombre y

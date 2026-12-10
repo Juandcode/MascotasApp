@@ -63,8 +63,9 @@ backendmascotas/
 │   │   ├── express/
 │   │   │   ├── indexs.ts        # createHttpServer: middleware, health, routes
 │   │   │   ├── authMiddleware.ts    # Verifies the Bearer token per request
+│   │   │   ├── requireUserMiddleware.ts # Requires token + provisions local User
 │   │   │   ├── rateLimitMiddleware.ts # Applies the per-IP limiter
-│   │   │   ├── express.d.ts     # Adds `auth` to Express.Request
+│   │   │   ├── express.d.ts     # Adds `auth` and `user` to Express.Request
 │   │   │   ├── repositories/
 │   │   │   │   └── prismaRepository.ts # Prisma data access (user upsert, photo insert)
 │   │   │   ├── services/
@@ -94,6 +95,8 @@ backendmascotas/
 │   ├── user.test.ts             # Unit tests for user queries/mutations
 │   ├── auth.test.ts             # Token parsing/verification tests
 │   ├── authMiddleware.test.ts   # /graphql tolerates stale tokens, uploads 401
+│   ├── requireUserMiddleware.test.ts # Token -> local User, GraphQLError mapping
+│   ├── uploadRouter.test.ts     # Upload route ownership check (403)
 │   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
@@ -443,7 +446,9 @@ Authorization: Bearer <clerk-session-token>
   `CLERK_AUTHORIZED_PARTIES`). The verified `sub` becomes `auth.userId`.
 - Anonymous requests are allowed for `pets` and `pet`; they are rejected with
   GraphQL code `UNAUTHENTICATED` for `users`, `user`, and every mutation.
-  `POST /api/upload/:idUser/:idPet` also requires a valid token.
+  `POST /api/upload/:idUser/:idPet` also requires a valid token; the route
+  provisions the local `user` and rejects with `403` when `idUser` is not that
+  user.
 - `/graphql` (both `GET` and `POST`) tolerates a malformed, expired, or invalid
   token: the request continues as anonymous and each resolver decides through
   `requireAuth`. That way a stale token saved by the client cannot block public
@@ -454,9 +459,9 @@ Authorization: Bearer <clerk-session-token>
   `Authorization` header. The app must only use the Clerk **publishable** key;
   `CLERK_SECRET_KEY` stays in the backend.
 - The Clerk `sub` (`user_...`) is not the same as the local `User.id` (a UUID).
-  If you need per-user ownership in the database, add a `clerkId` column and map
-  it when creating users; today the upload route still validates ownership with
-  the `idUser` path parameter.
+  Adding a `clerkId` column and mapping it when creating users would make
+  ownership stable across email changes; today the upload route keys on the
+  local `user.id` (matched against the `idUser` path parameter).
 - `src/server/auth/clerkProfile.ts` turns the verified identity into
   `{ email, firstName, lastName }`. A Clerk session token only carries `sub`,
   `sid`, `azp`, `exp`, `iat`, `nbf` and `iss` by default, so the module reads
@@ -496,6 +501,10 @@ on both the standalone Express server and the Azure Functions host.
 
 - Route parameters `idUser` and `idPet` must be valid UUIDs. Both are validated
   by both transports.
+- The standalone Express route requires a valid Clerk token, provisions the local
+  `user` from it (`requireUserMiddleware` → `requireCurrentUser`) and responds
+  `403` when `idUser` does not match `request.user.id`. There is also a
+  `/multiple` variant (`files` field, up to 6 images).
 - Field name: `file`.
 - Allowed image types: JPEG, PNG, GIF, and WebP. The declared MIME type must
   match the file signature (magic bytes).

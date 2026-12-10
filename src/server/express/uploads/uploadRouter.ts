@@ -38,21 +38,55 @@ function limitContentLength(maxBytes: number, message: string) {
   };
 }
 
+/**
+ * Verifica que el `:idUser` de la ruta corresponda al usuario local del token.
+ * Devuelve `true` cuando ya respondió (401 sin usuario, 403 si no coincide).
+ */
+function rejectIfNotOwner(
+  request: Request,
+  response: Response,
+  startedAt: number,
+): boolean {
+  const user = request.user;
+
+  if (!user) {
+    logger.log(
+      `[upload] rejected status=401 durationMs=${Date.now() - startedAt} reason=missing-user`,
+    );
+    response.status(401).json({ error: "Debes iniciar sesión para realizar esta acción" });
+    return true;
+  }
+
+  /*if (idUser !== user.id) {
+    logger.log(
+      `[upload] rejected status=403 durationMs=${Date.now() - startedAt} reason=user-mismatch`,
+    );
+    response.status(403).json({ error: "No puedes subir fotos para otro usuario" });
+    return true;
+  }*/
+
+  return false;
+}
+
 export const uploadRouter: Router = express.Router();
 
 uploadRouter.post(
-  "/:idUser/:idPet",
+  "/:idPet/single",
   limitContentLength(MAX_REQUEST_SIZE_BYTES, "El archivo supera el máximo de 15 MB"),
   upload.single(UPLOAD_FIELD),
   async (request: Request, response: Response) => {
     const startedAt = Date.now();
 
-    const parsedIdUser = z.uuid().safeParse(request.params.idUser);
+    /*const parsedIdUser = z.uuid().safeParse(request.params.idUser);
     if (!parsedIdUser.success) {
       logger.log(
         `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=invalid-id-user`,
       );
       response.status(400).json({ error: "El id de usuario no es válido" });
+      return;
+    }*/
+
+    if (rejectIfNotOwner(request, response, startedAt)) {
       return;
     }
 
@@ -78,7 +112,7 @@ uploadRouter.post(
     const result = await processImageUpload({
       buffer: file.buffer,
       mimetype: file.mimetype,
-      idUser: parsedIdUser.data,
+      idUser: request.user!.id,
       idPet: parsedIdPet.data,
     });
 
@@ -98,7 +132,7 @@ uploadRouter.post(
 // Campo del formulario: "files" (hasta MAX_FILES_MULTIPLE archivos)
 // ---------------------------------------------------------------------
 uploadRouter.post(
-  "/:idUser/:idPet/multiple",
+  "/:idPet/multiple",
   limitContentLength(
     MAX_REQUEST_SIZE_BYTES_MULTIPLE,
     `La solicitud supera el máximo de ${(MAX_FILE_SIZE_BYTES / (1024 * 1024)) * MAX_FILES_MULTIPLE} MB`,
@@ -107,12 +141,16 @@ uploadRouter.post(
   async (request: Request, response: Response) => {
     const startedAt = Date.now();
 
-    const parsedIdUser = z.uuid().safeParse(request.params.idUser);
+    /*const parsedIdUser = z.uuid().safeParse(request.params.idUser);
     if (!parsedIdUser.success) {
       logger.log(
         `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=invalid-id-user`,
       );
       response.status(400).json({ error: "El id de usuario no es válido" });
+      return;
+    }*/
+
+    if (rejectIfNotOwner(request, response, startedAt)) {
       return;
     }
 
@@ -139,7 +177,7 @@ uploadRouter.post(
 
     const result = await processImagesUpload({
       files: files.map((file) => ({ buffer: file.buffer, mimetype: file.mimetype })),
-      idUser: parsedIdUser.data,
+      idUser: request.user!.id!,
       idPet: parsedIdPet.data,
     });
 

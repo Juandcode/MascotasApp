@@ -1,4 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/server/auth/clerkProfile.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/server/auth/clerkProfile.ts")>();
+
+  return {
+    ...actual,
+    resolveClerkProfile: vi.fn().mockResolvedValue({
+      clerkUserId: "user_test",
+      email: "ana@example.com",
+      firstName: "Ana",
+      lastName: "Perez",
+    }),
+  };
+});
+
 import type { PrismaClient } from "../src/generated/prisma/client.ts";
 import type { MyContext } from "../src/server/context.ts";
 import { createLostPet, createPhotoLostPet } from "../src/server/graphql/mutations/PetMutation.ts";
@@ -20,6 +35,14 @@ const pet = {
 
 const auth = { userId: "user_test", sessionId: "sess_test", claims: {} };
 
+const localUser = {
+  id: "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f",
+  email: "ana@example.com",
+  name: "Ana",
+  lastName: "Perez",
+  pets: [],
+};
+
 function createContext(authenticated = true) {
   const delegate = {
     findMany: vi.fn().mockResolvedValue([pet]),
@@ -27,12 +50,20 @@ function createContext(authenticated = true) {
     create: vi.fn().mockResolvedValue(pet),
   };
 
+  const userDelegate = {
+    upsert: vi.fn().mockResolvedValue(localUser),
+    findUnique: vi.fn().mockResolvedValue(localUser),
+  };
+
   const context = {
-    db: { petLost: delegate as unknown as PetLostDelegate },
+    db: {
+      petLost: delegate as unknown as PetLostDelegate,
+      user: userDelegate as unknown as PrismaClient["user"],
+    },
     auth: authenticated ? auth : null,
   } as MyContext;
 
-  return { delegate, context };
+  return { delegate, userDelegate, context };
 }
 
 const input = {
@@ -42,7 +73,6 @@ const input = {
   color: "negro",
   race: "gato",
   status: "LOST" as const,
-  userId: pet.userId,
 };
 
 describe("PetLost queries", () => {
@@ -93,7 +123,7 @@ describe("PetLost mutations", () => {
         color: input.color,
         race: input.race,
         state: "LOST",
-        userId: input.userId,
+        user: { connect: { email: "ana@example.com" } },
       },
       include: { user: true },
     });
@@ -117,7 +147,6 @@ describe("PetLost mutations", () => {
       color: input.color,
       race: input.race,
       status: input.status,
-      userId: input.userId,
     };
 
     await expect(
@@ -126,13 +155,17 @@ describe("PetLost mutations", () => {
     expect(delegate.create).not.toHaveBeenCalled();
   });
 
-  it("rechaza un userId que no es UUID", async () => {
-    const { delegate, context } = createContext();
+  it("aprovisiona el usuario del token antes de crear la mascota", async () => {
+    const { userDelegate, context } = createContext();
 
-    await expect(
-      createLostPet({}, { input: { ...input, userId: "1" } }, context, {} as never),
-    ).rejects.toMatchObject({ extensions: { code: "BAD_USER_INPUT" } });
-    expect(delegate.create).not.toHaveBeenCalled();
+    await createLostPet({}, { input }, context, {} as never);
+
+    expect(userDelegate.upsert).toHaveBeenCalledWith({
+      where: { email: "ana@example.com" },
+      create: { email: "ana@example.com", name: "Ana", lastName: "Perez" },
+      update: {},
+      include: { pets: true },
+    });
   });
 
   it("creates a photo for an existing pet", async () => {

@@ -1,7 +1,7 @@
 import { GraphQLError } from "graphql";
 import type { User } from "../../generated/prisma/client.ts";
-import { ClerkProfileError, resolveClerkProfile } from "../auth/clerkProfile.ts";
-import { requireAuth } from "../auth/requireAuth.ts";
+import { ClerkProfileError, resolveClerkProfile } from "./clerkProfile.ts";
+import { requireAuth } from "./requireAuth.ts";
 import type { MyContext } from "../context.ts";
 import { findOrCreateUserFromProfile } from "../express/services/userAccount.ts";
 

@@ -110,7 +110,21 @@ async function startStandaloneUploadServer(): Promise<{
   close: () => Promise<void>;
 }> {
   const app = express();
-  app.use("/api/upload", uploadRouter);
+  // El router asume lo que deja `requireUserMiddleware`: la fila local en `user`.
+  app.use(
+    "/api/upload",
+    (request: express.Request, _response: express.Response, next: express.NextFunction) => {
+      request.auth = { userId: "user_test", sessionId: null, claims: {} };
+      request.user = {
+        id: USER_ID,
+        email: "ana@example.com",
+        name: "Ana",
+        lastName: "Perez",
+      } as express.Request["user"];
+      next();
+    },
+    uploadRouter,
+  );
   const server = createServer(app);
 
   await new Promise<void>((resolve) => {

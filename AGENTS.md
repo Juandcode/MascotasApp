@@ -91,11 +91,12 @@ pnpm azure:dev        # build + func start
   the token claims when the Clerk session token template includes them, and
   otherwise calls the Clerk Backend API (`users.getUser`) with
   `CLERK_SECRET_KEY`. Returns a `ClerkProfile`; never logs claims or the email.
-- `src/server/graphql/currentUser.ts`: `requireCurrentUser(context)` is the only
-  place the local `User` is provisioned. It resolves the profile and upserts
-  `user` by its unique `email`, so the first call creates the row. Only the
-  `createUser` mutation calls it; `createLostPet` receives `userId` from the
-  client.
+- `src/server/auth/currentUser.ts`: `requireCurrentUser(context)` resolves the
+  local `User` of the current request: it requires `context.auth`, resolves the
+  Clerk profile and creates the `user` row by its unique `email` if missing.
+  It is transport-agnostic (`{ db, auth }`) and used by the `createUser` and
+  `createLostPet` mutations and by `requireUserMiddleware` on the upload route.
+  It throws `GraphQLError` with `extensions.http.status`; Express translates it.
 - `src/server/express/services/userAccount.ts`: `findOrCreateUserFromProfile()`
   normalizes the email to lowercase and resolves the display name; it delegates
   the Prisma access to the repository.
@@ -111,6 +112,11 @@ pnpm azure:dev        # build + func start
   `meta.driverAdapterError.cause.constraint`, not `meta.target`.
 - `src/server/express/authMiddleware.ts`: Express middleware that populates
   `request.auth` (declared in `src/server/express/express.d.ts`).
+- `src/server/express/requireUserMiddleware.ts`: mounted on `/api/upload` after
+  `clerkAuthMiddleware`. Calls `requireCurrentUser({ db: prisma, auth })`, so
+  the upload route requires a token, provisions the local `user` and exposes it
+  in `request.user`. It translates the `GraphQLError` statuses (401/422/500/502)
+  into Express responses.
 - `src/server/security/rateLimit.ts`: in-memory fixed-window rate limiter with a
   per-second burst window and a per-minute sustained window, plus helpers to read
   the client IP from proxy headers. Config comes from `RATE_LIMIT_*` env vars.
@@ -190,8 +196,10 @@ Clerk auth) -> `graphqlHandler` -> Apollo Server -> resolvers (GraphQL context
 `{ db, auth }`) -> `context.db.petLost` -> PostgreSQL.
 
 Upload flow: HTTP `/api/upload/:idUser/:idPet` (standalone Express or Azure Functions)
--> rate limit (IP) -> Clerk auth (required) -> `idUser`/`idPet` UUID validation ->
-multipart validation -> `src/server/express/uploads/imageUpload.ts` ->
+-> rate limit (IP) -> Clerk auth (required) -> `requireUserMiddleware`
+(provisions `request.user`) -> `idUser`/`idPet` UUID validation -> `idUser`
+must equal `request.user.id` (`403` otherwise) -> multipart validation ->
+`src/server/express/uploads/imageUpload.ts` ->
 `src/server/infrastructure/tigris.ts` -> `@tigrisdata/storage` `put()` ->
 `uploads/<idUser>/<idPet>/<YYYY-MM-DD>_<uuid>.<ext>` in the Tigris bucket ->
 `src/server/express/services` verifies the pet belongs to `idUser` and
@@ -214,10 +222,12 @@ object. Both transports share the same validation, upload, and persistence code.
   `Authorization: Bearer <token>`; never accept it from the body or query string.
   On `/graphql` an invalid or expired token is treated as an anonymous request
   (resolvers still call `requireAuth`); `/api/upload` answers `401`.
-- User provisioning is exclusive to the `createUser` mutation: it calls
-  `requireCurrentUser(context)`, which resolves the Clerk profile and upserts
-  the `user` row by email. Do not create `user` rows from other resolvers or
-  handlers; `createLostPet` only consumes the `userId` sent by the client.
+- User provisioning always goes through `requireCurrentUser(context)` (or the
+  Express `requireUserMiddleware` that wraps it), which delegates to
+  `findOrCreateUserFromProfile()`. It is used by the `createUser` and
+  `createLostPet` mutations and by `/api/upload`; do not call `db.user` from
+  resolvers or handlers. `createLostPet` derives the owner from the token, and
+  `/api/upload` rejects with `403` when `:idUser` is not `request.user.id`.
 - Keep token verification in `src/server/auth/clerk.ts`; do not call
   `@clerk/backend` from resolvers or handlers. Profile lookups belong to
   `src/server/auth/clerkProfile.ts` (claims, then `users.getUser`). Never log
@@ -233,7 +243,9 @@ object. Both transports share the same validation, upload, and persistence code.
   generate UUID filenames, and never trust client filenames. Re-encode with
   `src/server/express/uploads/imageMetadata.ts` before analyzing and storing so
   EXIF/XMP/GPS metadata never reaches the bucket. The route is
-  `POST /api/upload/:idUser/:idPet` and both ids must be UUIDs.
+  `POST /api/upload/:idUser/:idPet` (and `/multiple`), both ids must be UUIDs,
+  and `:idUser` must match the local user provisioned from the token; respond
+  `403` when it does not.
 - Persist `PhotoPetLost` through `src/server/express/services`; do not
   duplicate the insert in the upload handler or the mutation. If the insert
   fails after a Tigris upload, delete the object with `deleteImage()`.

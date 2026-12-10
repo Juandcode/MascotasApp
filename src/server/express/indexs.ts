@@ -8,6 +8,7 @@ import { prisma } from "../infrastructure/prisma.ts";
 import type { MyContext } from "../context.ts";
 import { logger } from "../../helpers/logger.ts";
 import { clerkAuthMiddleware } from "./authMiddleware.ts";
+import { requireUserMiddleware } from "./requireUserMiddleware.ts";
 import { rateLimitMiddleware } from "./rateLimitMiddleware.ts";
 
 const corsOptions: CorsOptions = {
@@ -56,6 +57,7 @@ export const createHttpServer = (
     "/api/upload",
     rateLimitMiddleware("upload"),
     clerkAuthMiddleware,
+    requireUserMiddleware,
     uploadRouter,
   );
   app.use(

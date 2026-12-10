@@ -3,6 +3,7 @@ import { z } from "zod";
 import { GraphQLError } from "graphql";
 import { requireAuth } from "../../auth/requireAuth.ts";
 import { createPhotoLostPet as createPhotoLostPetRecord } from "../../express/services/photoPetLost.ts";
+import { requireCurrentUser } from "../../auth/currentUser.ts";
 
 const CreateLostPetSchema = z.object({
   name: z.string().trim().min(1),
@@ -11,11 +12,12 @@ const CreateLostPetSchema = z.object({
   color: z.string().nullable().optional(),
   race: z.string().nullable().optional(),
   status: z.enum(["LOST", "FOUND"]),
-  userId: z.uuid(),
+  //userId: z.uuid(),
 });
 
 const createLostPet: MutationResolvers["createLostPet"] = async (_, args, contextValue) => {
-  requireAuth(contextValue.auth);
+  //requireAuth(contextValue.auth);
+  const user = await requireCurrentUser(contextValue);
 
   const parsed = CreateLostPetSchema.safeParse(args.input);
 
@@ -28,7 +30,7 @@ const createLostPet: MutationResolvers["createLostPet"] = async (_, args, contex
     });
   }
 
-  const { name, description, contact, color, race, status, userId } = parsed.data;
+  const { name, description, contact, color, race, status } = parsed.data;
 
   return contextValue.db.petLost.create({
     data: {
@@ -38,7 +40,7 @@ const createLostPet: MutationResolvers["createLostPet"] = async (_, args, contex
       color: color ?? null,
       race: race ?? null,
       state: status,
-      userId,
+      user: { connect: { email: user.email } },
     },
     include: { user: true },
   });

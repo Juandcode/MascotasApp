@@ -22,7 +22,6 @@ export type CreateLostPetInput = {
   name: Scalars['String']['input'];
   race?: InputMaybe<Scalars['String']['input']>;
   status: PetStatus;
-  userId: Scalars['String']['input'];
 };
 
 export type CreatePhotoLostPetInput = {

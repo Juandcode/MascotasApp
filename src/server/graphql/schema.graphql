@@ -41,7 +41,6 @@ input CreateLostPetInput {
     color: String
     race: String
     status: PetStatus!
-    userId: String!
 }
 
 input CreatePhotoLostPetInput {
