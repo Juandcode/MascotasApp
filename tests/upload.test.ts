@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HttpResponseInit } from "@azure/functions";
+import { GraphQLError } from "graphql";
 import express from "express";
 import sharp from "sharp";
 import { createServer } from "node:http";
@@ -13,6 +14,7 @@ const {
   replacePhotoLostPet,
   deletePhotoLostPet,
   resolveAuthFromHeader,
+  requireCurrentUser,
 } = vi.hoisted(() => {
   process.env.S3_BUCKET = "test-bucket";
   process.env.S3_ACCESS_KEY_ID = "test-access-key";
@@ -32,6 +34,7 @@ const {
     replacePhotoLostPet: vi.fn(),
     deletePhotoLostPet: vi.fn(),
     resolveAuthFromHeader: vi.fn(),
+    requireCurrentUser: vi.fn(),
   };
 });
 
@@ -47,6 +50,7 @@ vi.mock("../src/server/auth/clerk.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/server/auth/clerk.ts")>();
   return { ...actual, resolveAuthFromHeader };
 });
+vi.mock("../src/server/auth/currentUser.ts", () => ({ requireCurrentUser }));
 const { analizarFoto, analizarFotos } = vi.hoisted(() => ({
   analizarFoto: vi.fn(),
   analizarFotos: vi.fn(),
@@ -59,6 +63,7 @@ vi.mock("../src/server/express/services/analisys.ts", () => ({
 
 import { MAX_FILE_SIZE_BYTES } from "../src/server/express/uploads/imageUpload.ts";
 import { uploadHandler } from "../src/server/functions/uploadHandler.ts";
+import { uploadMultipleHandler } from "../src/server/functions/uploadMultipleHandler.ts";
 import { uploadRouter } from "../src/server/express/uploads/uploadRouter.ts";
 import { resetRateLimiters } from "../src/server/security/rateLimit.ts";
 
@@ -97,12 +102,12 @@ function uploadRequest(file?: File): Request {
     form.append("file", file);
   }
 
-  const request = new Request(`http://localhost/api/upload/${USER_ID}/${PET_ID}`, {
+  const request = new Request(`http://localhost/api/upload/${PET_ID}/single`, {
     method: "POST",
     body: form,
   });
 
-  return Object.assign(request, { params: { idUser: USER_ID, idPet: PET_ID } });
+  return Object.assign(request, { params: { idPet: PET_ID } });
 }
 
 async function startStandaloneUploadServer(): Promise<{
@@ -164,11 +169,19 @@ beforeEach(() => {
   analizarFoto.mockReset();
   analizarFotos.mockReset();
   resolveAuthFromHeader.mockReset();
+  requireCurrentUser.mockReset();
   resetRateLimiters();
   resolveAuthFromHeader.mockResolvedValue({
     userId: "user_test",
     sessionId: "sess_test",
     claims: {},
+  });
+  requireCurrentUser.mockResolvedValue({
+    id: USER_ID,
+    email: "ana@example.com",
+    name: "Ana",
+    lastName: "Perez",
+    pets: [],
   });
   maxSimilarityWithPetPhotos.mockResolvedValue(null);
   createPhotoLostPet.mockResolvedValue({
@@ -185,6 +198,25 @@ beforeEach(() => {
     color: "negro",
     confianzaColor: 0.8,
     embedding: Array.from({ length: 768 }, () => 0.1),
+  });
+  analizarFotos.mockResolvedValue({
+    esAnimal: true,
+    tipo: "perro",
+    confianzaTipo: 0.9,
+    fotosAnalizadas: 2,
+    fotosDescartadas: [],
+    raza: "labrador retriever",
+    razasProbables: [],
+    color: "negro",
+    confianzaColor: 0.8,
+    porFoto: [
+      { indice: 0, tipo: "perro", confianzaTipo: 0.9, cantidadAnimales: 1, colorTop: "negro" },
+      { indice: 1, tipo: "perro", confianzaTipo: 0.9, cantidadAnimales: 1, colorTop: "negro" },
+    ],
+    embeddings: [
+      { indice: 0, embedding: Array.from({ length: 768 }, () => 0.1) },
+      { indice: 1, embedding: Array.from({ length: 768 }, () => 0.1) },
+    ],
   });
   put.mockImplementation(async (key: string, body: Buffer, options?: { contentType?: string }) => ({
     data: {
@@ -210,6 +242,33 @@ describe("upload handler", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("rechaza con 401 cuando no se puede aprovisionar el usuario", async () => {
+    requireCurrentUser.mockRejectedValueOnce(
+      new GraphQLError("Debes iniciar sesión para realizar esta acción", {
+        extensions: { code: "UNAUTHENTICATED" },
+      }),
+    );
+    const file = new File([PNG_BYTES], "mascota.png", { type: "image/png" });
+
+    const response = (await uploadHandler(
+      uploadRequest(file) as never,
+      context,
+    )) as HttpResponseInit;
+
+    expect(response.status).toBe(401);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("usa el id del usuario del token, no un id de la ruta", async () => {
+    const file = new File([PNG_BYTES], "mascota.png", { type: "image/png" });
+
+    await uploadHandler(uploadRequest(file) as never, context);
+
+    expect(createPhotoLostPet).toHaveBeenCalledWith(
+      expect.objectContaining({ idUser: USER_ID }),
+    );
+  });
+
   it("sube una imagen válida a Tigris y devuelve sus metadatos", async () => {
     const file = new File([PNG_BYTES], "mascota.png", { type: "image/png" });
 
@@ -219,6 +278,10 @@ describe("upload handler", () => {
     )) as HttpResponseInit;
     const body = response.jsonBody as UploadResponse;
 
+    expect(requireCurrentUser).toHaveBeenCalledWith({
+      db: expect.anything(),
+      auth: expect.objectContaining({ userId: "user_test" }),
+    });
     expect(response.status).toBe(201);
     expect(body.filename).toMatch(/^\d{4}-\d{2}-\d{2}_[0-9a-f-]{36}\.png$/);
     expect(body.key).toBe(`uploads/${USER_ID}/${PET_ID}/${body.filename}`);
@@ -253,6 +316,27 @@ describe("upload handler", () => {
     expect(analizarFoto).toHaveBeenCalledWith(expect.any(Blob), { conEmbedding: true });
   });
 
+  it("sube varias imágenes desde el handler de Azure", async () => {
+    const form = new FormData();
+    form.append("files", new File([PNG_BYTES], "uno.png", { type: "image/png" }));
+    form.append("files", new File([PNG_BYTES], "dos.png", { type: "image/png" }));
+    const request = Object.assign(
+      new Request(`http://localhost/api/upload/${PET_ID}/multiple`, {
+        method: "POST",
+        body: form,
+      }),
+      { params: { idPet: PET_ID } },
+    );
+
+    const response = (await uploadMultipleHandler(
+      request as never,
+      context,
+    )) as HttpResponseInit;
+
+    expect(response.status).toBe(201);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
   it("elimina el EXIF antes de subir la imagen", async () => {
     const input = await jpegWithExif();
     expect((await sharp(input).metadata()).exif).toBeDefined();
@@ -279,7 +363,7 @@ describe("upload handler", () => {
       const form = new FormData();
       form.append("file", new File([PNG_BYTES], "mascota.png", { type: "image/png" }));
 
-      const response = await fetch(`${standalone.baseUrl}/${USER_ID}/${PET_ID}`, {
+      const response = await fetch(`${standalone.baseUrl}/${PET_ID}/single`, {
         method: "POST",
         body: form,
       });
@@ -337,27 +421,12 @@ describe("upload handler", () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
-  it("rechaza un id de usuario inválido en el handler de Azure", async () => {
-    const form = new FormData();
-    form.append("file", new File([PNG_BYTES], "mascota.png", { type: "image/png" }));
-    const request = Object.assign(
-      new Request(`http://localhost/api/upload/123/${PET_ID}`, { method: "POST", body: form }),
-      { params: { idUser: "123", idPet: PET_ID } },
-    );
-
-    const response = (await uploadHandler(request as never, context)) as HttpResponseInit;
-
-    expect(response.status).toBe(400);
-    expect((response.jsonBody as UploadResponse).error).toMatch(/id de usuario/i);
-    expect(put).not.toHaveBeenCalled();
-  });
-
   it("rechaza un id de mascota inválido en el handler de Azure", async () => {
     const form = new FormData();
     form.append("file", new File([PNG_BYTES], "mascota.png", { type: "image/png" }));
     const request = Object.assign(
-      new Request(`http://localhost/api/upload/${USER_ID}/123`, { method: "POST", body: form }),
-      { params: { idUser: USER_ID, idPet: "123" } },
+      new Request(`http://localhost/api/upload/123/single`, { method: "POST", body: form }),
+      { params: { idPet: "123" } },
     );
 
     const response = (await uploadHandler(request as never, context)) as HttpResponseInit;
@@ -367,26 +436,6 @@ describe("upload handler", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it("rechaza un id de usuario inválido en el servidor standalone", async () => {
-    const standalone = await startStandaloneUploadServer();
-
-    try {
-      const form = new FormData();
-      form.append("file", new File([PNG_BYTES], "mascota.png", { type: "image/png" }));
-
-      const response = await fetch(`${standalone.baseUrl}/123/${PET_ID}`, {
-        method: "POST",
-        body: form,
-      });
-
-      expect(response.status).toBe(400);
-      expect(((await response.json()) as UploadResponse).error).toMatch(/id de usuario/i);
-      expect(put).not.toHaveBeenCalled();
-    } finally {
-      await standalone.close();
-    }
-  });
-
   it("rechaza un id de mascota inválido en el servidor standalone", async () => {
     const standalone = await startStandaloneUploadServer();
 
@@ -394,7 +443,7 @@ describe("upload handler", () => {
       const form = new FormData();
       form.append("file", new File([PNG_BYTES], "mascota.png", { type: "image/png" }));
 
-      const response = await fetch(`${standalone.baseUrl}/${USER_ID}/123`, {
+      const response = await fetch(`${standalone.baseUrl}/123/single`, {
         method: "POST",
         body: form,
       });

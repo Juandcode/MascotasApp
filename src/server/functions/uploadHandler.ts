@@ -1,5 +1,7 @@
-import type { HttpHandler, HttpResponseInit } from "@azure/functions";
+import type { HttpHandler, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { z } from "zod";
+import { GraphQLError } from "graphql";
+import type { User } from "../../generated/prisma/client.ts";
 import {
   MAX_FILE_SIZE_BYTES,
   MAX_REQUEST_SIZE_BYTES,
@@ -8,12 +10,67 @@ import {
 } from "../express/uploads/imageUpload.ts";
 import { logger } from "../../helpers/logger.ts";
 import { guardRequest } from "./requestGuard.ts";
+import { requireCurrentUser } from "../auth/currentUser.ts";
+import { prisma } from "../infrastructure/prisma.ts";
 
-function badRequest(error: string): HttpResponseInit {
-  return { status: 400, jsonBody: { error } };
+export type UploadReject = (error: string, status?: number, reason?: string) => HttpResponseInit;
+
+type UploadAuthorization =
+  | { ok: true; user: User }
+  | { ok: false; response: HttpResponseInit };
+
+export function createRejecter(context: InvocationContext, startedAt: number): UploadReject {
+  return (error: string, status = 400, reason = error): HttpResponseInit => {
+    logger.log(
+      `[http] upload rejected status=${status} invocationId=${context.invocationId} durationMs=${Date.now() - startedAt} reason=${reason}`,
+    );
+    return { status, jsonBody: { error } };
+  };
 }
 
-function isFile(value: unknown): value is File {
+function statusFromGraphQLError(error: GraphQLError, fallback: number): number {
+  const http = error.extensions?.http as { status?: number } | undefined;
+  return http?.status ?? fallback;
+}
+
+/**
+ * Mismo contrato que `clerkAuthMiddleware` + `requireUserMiddleware` en Express:
+ * exige token válido, aprovisiona la fila local `user` y la devuelve.
+ */
+export async function authorizeUpload(
+  request: Parameters<HttpHandler>[0],
+  reject: UploadReject,
+): Promise<UploadAuthorization> {
+  const guard = await guardRequest(request, { limiter: "upload", requireAuth: true });
+
+  if (!guard.ok) {
+    return { ok: false, response: guard.response };
+  }
+
+  if (!guard.auth) {
+    return { ok: false, response: reject("Debes iniciar sesión", 401, "missing-auth") };
+  }
+
+  try {
+    const user = await requireCurrentUser({ db: prisma, auth: guard.auth });
+    return { ok: true, user };
+  } catch (error) {
+    if (error instanceof GraphQLError) {
+      return {
+        ok: false,
+        response: reject(
+          error.message,
+          statusFromGraphQLError(error, 401),
+          "user-provisioning",
+        ),
+      };
+    }
+
+    throw error;
+  }
+}
+
+export function isFile(value: unknown): value is File {
   return typeof File !== "undefined" && value instanceof File;
 }
 
@@ -23,30 +80,16 @@ export const uploadHandler: HttpHandler = async (request, context) => {
     `[http] upload method=${request.method} path=${request.url.split("?")[0]} invocationId=${context.invocationId} contentLength=${request.headers.get("content-length") ?? "unknown"}`,
   );
 
-  const reject = (error: string): HttpResponseInit => {
-    logger.log(
-      `[http] upload rejected status=400 invocationId=${context.invocationId} durationMs=${Date.now() - startedAt} reason=${error}`,
-    );
-    return badRequest(error);
-  };
+  const reject = createRejecter(context, startedAt);
 
-  const guard = await guardRequest(request, { limiter: "upload", requireAuth: true });
-
-  if (!guard.ok) {
-    logger.log(
-      `[http] upload rejected status=${guard.response.status ?? 401} invocationId=${context.invocationId} durationMs=${Date.now() - startedAt}`,
-    );
-    return guard.response;
+  const authorization = await authorizeUpload(request, reject);
+  if (!authorization.ok) {
+    return authorization.response;
   }
 
   const contentType = request.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
     return reject("El Content-Type debe ser multipart/form-data");
-  }
-
-  const parsedIdUser = z.uuid().safeParse(request.params.idUser);
-  if (!parsedIdUser.success) {
-    return reject("El id de usuario no es válido");
   }
 
   const parsedIdPet = z.uuid().safeParse(request.params.idPet);
@@ -83,7 +126,7 @@ export const uploadHandler: HttpHandler = async (request, context) => {
   const result = await processImageUpload({
     buffer,
     mimetype: file.type,
-    idUser: parsedIdUser.data,
+    idUser: authorization.user.id,
     idPet: parsedIdPet.data,
   });
 

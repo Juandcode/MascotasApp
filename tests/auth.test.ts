@@ -9,6 +9,7 @@ import {
   AuthenticationError,
   extractBearerToken,
   resolveAuthFromHeader,
+  resolveOptionalAuthFromHeader,
   verifyClerkToken,
 } from "../src/server/auth/clerk.ts";
 
@@ -122,5 +123,49 @@ describe("resolveAuthFromHeader", () => {
       status: 401,
     });
     expect(verifyTokenMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("resolveOptionalAuthFromHeader", () => {
+  it("devuelve null para peticiones anónimas", async () => {
+    await expect(resolveOptionalAuthFromHeader(undefined)).resolves.toBeNull();
+    expect(verifyTokenMock).not.toHaveBeenCalled();
+  });
+
+  it("devuelve la identidad con un token válido", async () => {
+    verifyTokenMock.mockResolvedValueOnce({ sub: "user_123", sid: "sess_456" });
+
+    await expect(resolveOptionalAuthFromHeader("Bearer valid-token")).resolves.toMatchObject({
+      userId: "user_123",
+      sessionId: "sess_456",
+    });
+  });
+
+  it("trata un token expirado como petición anónima", async () => {
+    verifyTokenMock.mockRejectedValueOnce(
+      new TokenVerificationError({
+        message: "expired",
+        reason: TokenVerificationErrorReason.TokenExpired,
+      }),
+    );
+
+    await expect(resolveOptionalAuthFromHeader("Bearer expired-token")).resolves.toBeNull();
+  });
+
+  it("trata una firma inválida como petición anónima", async () => {
+    verifyTokenMock.mockRejectedValueOnce(
+      new TokenVerificationError({
+        message: "invalid signature",
+        reason: TokenVerificationErrorReason.TokenInvalidSignature,
+      }),
+    );
+
+    await expect(resolveOptionalAuthFromHeader("Bearer bad-token")).resolves.toBeNull();
+  });
+
+  it("trata la falta de CLERK_SECRET_KEY como petición anónima", async () => {
+    delete process.env.CLERK_SECRET_KEY;
+
+    await expect(resolveOptionalAuthFromHeader("Bearer valid-token")).resolves.toBeNull();
   });
 });

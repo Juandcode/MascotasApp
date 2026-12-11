@@ -141,3 +141,31 @@ export async function resolveAuthFromHeader(
 
   return verifyClerkToken(token);
 }
+
+/**
+ * Igual que `resolveAuthFromHeader`, pero un token inválido o expirado se trata
+ * como petición anónima (`null`) en lugar de lanzar.
+ *
+ * La usan los endpoints públicos: GraphQL decide la autorización por operación
+ * (`requireAuth` en cada resolver), así que un token viejo guardado por el
+ * cliente no bloquea las consultas públicas.
+ */
+export async function resolveOptionalAuthFromHeader(
+  header: string | null | undefined,
+): Promise<AuthUser | null> {
+  try {
+    return await resolveAuthFromHeader(header);
+  } catch (error) {
+    if (!(error instanceof AuthenticationError)) {
+      throw error;
+    }
+
+    if (error.reason === "not_configured") {
+      logger.error("[auth] CLERK_SECRET_KEY is not configured; requests continue anonymously");
+    } else {
+      logger.debug(`[auth] token rejected reason=${error.reason}; continuing anonymously`);
+    }
+
+    return null;
+  }
+}

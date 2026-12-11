@@ -1,14 +1,25 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { processImageUpload, processImagesUpload } = vi.hoisted(() => ({
+  processImageUpload: vi.fn(),
+  processImagesUpload: vi.fn(),
+}));
+
+vi.mock("../src/server/express/uploads/imageUpload.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/server/express/uploads/imageUpload.ts")>();
+
+  return { ...actual, processImageUpload, processImagesUpload };
+});
+
 import { uploadRouter } from "../src/server/express/uploads/uploadRouter.ts";
 
-const strangerId = "11111111-1111-4111-8111-111111111111";
 const ownerId = "33333333-3333-4333-8333-333333333333";
 const petId = "22222222-2222-4222-8222-222222222222";
 
-// Simula lo que hace requireUserMiddleware: deja el usuario local en la request.
+// Simula lo que hace `requireUserMiddleware`: deja la fila local en la request.
 function fakeUserMiddleware(id: string | null) {
   return (request: Request, _response: Response, next: NextFunction): void => {
     request.auth = { userId: "user_test", sessionId: null, claims: {} };
@@ -19,9 +30,11 @@ function fakeUserMiddleware(id: string | null) {
   };
 }
 
-function buildForm(field: string): FormData {
+function buildForm(field: string, count = 1): FormData {
   const form = new FormData();
-  form.append(field, new Blob(["fake-image"], { type: "image/jpeg" }), "photo.jpg");
+  for (let index = 0; index < count; index += 1) {
+    form.append(field, new Blob(["fake-image"], { type: "image/png" }), `photo-${index}.png`);
+  }
   return form;
 }
 
@@ -54,38 +67,67 @@ afterAll(async () => {
   await stop(ownServer);
 });
 
-describe("uploadRouter ownership check", () => {
-  it("responde 403 cuando el idUser no es el usuario del token", async () => {
-    const response = await fetch(`${baseUrl}/api/upload/${strangerId}/${petId}`, {
+beforeEach(() => {
+  processImageUpload.mockReset();
+  processImagesUpload.mockReset();
+  processImageUpload.mockResolvedValue({ ok: true, status: 201, body: { id: "photo" } });
+  processImagesUpload.mockResolvedValue({ ok: true, status: 201, body: { photos: [] } });
+});
+
+describe("uploadRouter", () => {
+  it("sube una foto usando el usuario del token", async () => {
+    const response = await fetch(`${baseUrl}/api/upload/${petId}/single`, {
       method: "POST",
       body: buildForm("file"),
     });
 
-    expect(response.status).toBe(403);
-    await expect(response.json()).resolves.toEqual({
-      error: "No puedes subir fotos para otro usuario",
-    });
+    expect(response.status).toBe(201);
+    expect(processImageUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ idUser: ownerId, idPet: petId }),
+    );
   });
 
-  it("responde 403 en la ruta multiple", async () => {
-    const response = await fetch(`${baseUrl}/api/upload/${strangerId}/${petId}/multiple`, {
+  it("sube varias fotos usando el usuario del token", async () => {
+    const response = await fetch(`${baseUrl}/api/upload/${petId}/multiple`, {
       method: "POST",
-      body: buildForm("files"),
+      body: buildForm("files", 2),
     });
 
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(201);
+    expect(processImagesUpload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idUser: ownerId,
+        idPet: petId,
+        files: expect.arrayContaining([expect.objectContaining({ mimetype: "image/png" })]),
+      }),
+    );
   });
 
-  it("responde 401 cuando la request no tiene usuario", async () => {
+  it("responde 400 cuando el id de mascota no es UUID", async () => {
+    const response = await fetch(`${baseUrl}/api/upload/123/single`, {
+      method: "POST",
+      body: buildForm("file"),
+    });
+
+    expect(response.status).toBe(400);
+    expect(processImageUpload).not.toHaveBeenCalled();
+  });
+
+  it("responde 401 cuando no hay usuario en la request", async () => {
     const anonymous = await start(null);
 
     try {
-      const response = await fetch(`${anonymous.url}/api/upload/${strangerId}/${petId}`, {
+      const single = await fetch(`${anonymous.url}/api/upload/${petId}/single`, {
         method: "POST",
         body: buildForm("file"),
       });
+      const multiple = await fetch(`${anonymous.url}/api/upload/${petId}/multiple`, {
+        method: "POST",
+        body: buildForm("files"),
+      });
 
-      expect(response.status).toBe(401);
+      expect(single.status).toBe(401);
+      expect(multiple.status).toBe(401);
     } finally {
       await stop(anonymous.server);
     }

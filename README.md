@@ -74,14 +74,15 @@ backendmascotas/
 │   │   │   └── uploads/
 │   │   │       ├── imageMetadata.ts # sharp re-encode: strips EXIF/XMP/GPS
 │   │   │       ├── imageUpload.ts   # Validation, Tigris upload, PhotoPetLost insert
-│   │   │       └── uploadRouter.ts  # Standalone POST /api/upload/:idUser/:idPet route
+│   │   │       └── uploadRouter.ts  # Standalone POST /api/upload/:idPet/single|multiple
 │   │   └── functions/
 │   │       ├── index.ts         # Azure Functions entrypoint (registers both functions)
 │   │       ├── handler.ts       # Loads the SDL and supplies the Prisma + auth context
 │   │       ├── graphql.ts       # HTTP function definition "graphql"
 │   │       ├── requestGuard.ts  # Azure rate limit + Clerk auth guard
-│   │       ├── uploadHandler.ts # Azure HTTP adapter for the shared upload logic
-│   │       └── upload.ts        # HTTP function definition "upload"
+│   │       ├── uploadHandler.ts # Azure HTTP adapter for the single upload
+│   │       ├── uploadMultipleHandler.ts # Azure HTTP adapter for several photos
+│   │       └── upload.ts        # HTTP function definitions "upload"/"uploadMultiple"
 │   └── generated/
 │       ├── graphql.ts           # Schema/resolver types from codegen (committed)
 │       └── prisma/              # Generated Prisma client (do not edit, gitignored)
@@ -96,7 +97,7 @@ backendmascotas/
 │   ├── auth.test.ts             # Token parsing/verification tests
 │   ├── authMiddleware.test.ts   # /graphql tolerates stale tokens, uploads 401
 │   ├── requireUserMiddleware.test.ts # Token -> local User, GraphQLError mapping
-│   ├── uploadRouter.test.ts     # Upload route ownership check (403)
+│   ├── uploadRouter.test.ts     # Upload routes use request.user.id
 │   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
@@ -446,9 +447,8 @@ Authorization: Bearer <clerk-session-token>
   `CLERK_AUTHORIZED_PARTIES`). The verified `sub` becomes `auth.userId`.
 - Anonymous requests are allowed for `pets` and `pet`; they are rejected with
   GraphQL code `UNAUTHENTICATED` for `users`, `user`, and every mutation.
-  `POST /api/upload/:idUser/:idPet` also requires a valid token; the route
-  provisions the local `user` and rejects with `403` when `idUser` is not that
-  user.
+  `POST /api/upload/:idPet/single` and `/multiple` also require a valid token;
+  the routes provision the local `user` and take the owner from it.
 - `/graphql` (both `GET` and `POST`) tolerates a malformed, expired, or invalid
   token: the request continues as anonymous and each resolver decides through
   `requireAuth`. That way a stale token saved by the client cannot block public
@@ -460,8 +460,8 @@ Authorization: Bearer <clerk-session-token>
   `CLERK_SECRET_KEY` stays in the backend.
 - The Clerk `sub` (`user_...`) is not the same as the local `User.id` (a UUID).
   Adding a `clerkId` column and mapping it when creating users would make
-  ownership stable across email changes; today the upload route keys on the
-  local `user.id` (matched against the `idUser` path parameter).
+  ownership stable across email changes; today the upload routes key on the
+  local `user.id` provisioned from the token.
 - `src/server/auth/clerkProfile.ts` turns the verified identity into
   `{ email, firstName, lastName }`. A Clerk session token only carries `sub`,
   `sid`, `azp`, `exp`, `iat`, `nbf` and `iss` by default, so the module reads
@@ -497,15 +497,14 @@ The Azure Functions integration only parses JSON bodies, so a GraphQL `Upload`
 scalar would not reach the server; instead there is a dedicated HTTP endpoint
 on both the standalone Express server and the Azure Functions host.
 
-`POST /api/upload/:idUser/:idPet` (`multipart/form-data`; `authLevel: "function"` in Azure):
+`POST /api/upload/:idPet/single` and `POST /api/upload/:idPet/multiple`
+(`multipart/form-data`; `authLevel: "function"` in Azure):
 
-- Route parameters `idUser` and `idPet` must be valid UUIDs. Both are validated
-  by both transports.
-- The standalone Express route requires a valid Clerk token, provisions the local
-  `user` from it (`requireUserMiddleware` → `requireCurrentUser`) and responds
-  `403` when `idUser` does not match `request.user.id`. There is also a
-  `/multiple` variant (`files` field, up to 6 images).
-- Field name: `file`.
+- The `idPet` route parameter must be a valid UUID in both transports.
+- Both routes require a valid Clerk token and provision the local `user` from it
+  (`requireUserMiddleware` in Express, `authorizeUpload()` in Azure Functions).
+  The owner is always `request.user.id`, never a client-supplied id.
+- Field name: `file` for `/single`; `files` for `/multiple` (up to 6 images).
 - Allowed image types: JPEG, PNG, GIF, and WebP. The declared MIME type must
   match the file signature (magic bytes).
 - Maximum size: 15 MB (`15 * 1024 * 1024`).
@@ -540,17 +539,31 @@ on both the standalone Express server and the Azure Functions host.
 Standalone server:
 
 ```bash
-curl -X POST "http://localhost:5000/api/upload/<user-uuid>/<pet-uuid>" \
+curl -X POST "http://localhost:5000/api/upload/<pet-uuid>/single" \
   -H "Authorization: Bearer <clerk-token>" \
   -F "file=@mascota.png"
+```
+
+```bash
+curl -X POST "http://localhost:5000/api/upload/<pet-uuid>/multiple" \
+  -H "Authorization: Bearer <clerk-token>" \
+  -F "files=@mascota-1.png" \
+  -F "files=@mascota-2.png"
 ```
 
 Azure Functions:
 
 ```bash
-curl -X POST "http://localhost:7071/api/upload/<user-uuid>/<pet-uuid>?code=<function-key>" \
+curl -X POST "http://localhost:7071/api/upload/<pet-uuid>/single?code=<function-key>" \
   -H "Authorization: Bearer <clerk-token>" \
   -F "file=@mascota.png"
+```
+
+```bash
+curl -X POST "http://localhost:7071/api/upload/<pet-uuid>/multiple?code=<function-key>" \
+  -H "Authorization: Bearer <clerk-token>" \
+  -F "files=@mascota-1.png" \
+  -F "files=@mascota-2.png"
 ```
 
 Successful response (`201`):
@@ -589,15 +602,17 @@ pnpm azure:dev
 
 The HTTP function `graphql` is exposed at `POST/GET /api/graphql` with
 `authLevel: "function"`. Locally, the Functions host serves it at
-`http://localhost:7071/api/graphql`. The build also copies
+`http://localhost:7071/api/graphql`. The upload functions are exposed at
+`POST /api/upload/{idPet}/single` and `POST /api/upload/{idPet}/multiple`
+(also `authLevel: "function"`). The build also copies
 `src/server/graphql/schema.graphql` to
 `dist/src/server/graphql/schema.graphql`, which is where the handler reads it
 from.
 
 The standalone server exposes GraphQL on any path (including `/graphql`) and
-the upload route at `POST /api/upload/:idUser/:idPet`. It also exposes `GET /health` for
-readiness checks. `main.ts` only bootstraps the process; `src/server/app.ts`
-composes Express, Apollo, middleware, and routes.
+the upload routes `POST /api/upload/:idPet/single` and `/multiple`. It also
+exposes `GET /health` for readiness checks. `main.ts` only bootstraps the
+process; `src/server/app.ts` composes Express, Apollo, middleware, and routes.
 
 ### Logs and Application Insights
 
@@ -676,7 +691,8 @@ handler.
   `func start` or deploying; otherwise `dist/` and the copied SDL may be
   missing or stale.
 - Uploads require network access to Tigris and valid `S3_*` credentials; a
-  missing variable or storage error makes `POST /api/upload/:idUser/:idPet` return `500`.
+  missing variable or storage error makes `POST /api/upload/:idPet/single`
+  return `500`.
 - Objects are uploaded as public by default. If the bucket policy forbids
   public access, adjust `src/server/infrastructure/tigris.ts` and serve private
   objects with signed URLs instead.
@@ -691,4 +707,5 @@ handler.
   Azure Functions scale-out, use a shared store (for example Redis) or the
   platform's API Management for a global limit.
 - Clerk `sub` (`user_...`) is not the local `User.id` UUID. Until a `clerkId`
-  column is added, ownership checks keep using the `idUser` path parameter.
+  column is added, ownership is keyed on the local `user.id` provisioned from
+  the token.

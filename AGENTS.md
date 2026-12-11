@@ -66,7 +66,8 @@ pnpm azure:dev        # build + func start
   Server (with `ApolloServerPluginDrainHttpServer`), then delegates HTTP wiring
   to `createHttpServer()` from `src/server/express/indexs.ts`.
 - `src/server/express/indexs.ts`: `createHttpServer()` applies CORS, JSON body
-  parsing (1 MB), request/error logging, `GET /health`, `POST /api/upload/:idUser/:idPet`,
+  parsing (1 MB), request/error logging, `GET /health`,
+  `POST /api/upload/:idPet/single`, `POST /api/upload/:idPet/multiple`,
   and `expressMiddleware` with `{ db: prisma, auth }` on `/graphql`. Both
   `/graphql` and `/api/upload` run the IP rate limiter and `clerkAuthMiddleware`
   before their handlers.
@@ -136,12 +137,18 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
 - `src/server/functions/graphql.ts`: registers the HTTP function `graphql`
   (`GET/POST`, route `graphql`, `authLevel: "function"`), available at
   `/api/graphql`.
-- `src/server/functions/upload.ts`: registers the HTTP function `upload`
-  (`POST`, route `upload/{idUser}/{idPet}`, `authLevel: "function"`), available
-  at `/api/upload/{idUser}/{idPet}`.
-- `src/server/functions/uploadHandler.ts`: Azure Functions adapter that validates
-  `multipart/form-data` with a `file` field and delegates to
-  `src/server/express/uploads/imageUpload.ts`.
+- `src/server/functions/upload.ts`: registers the HTTP functions `upload`
+  (`POST`, route `upload/{idPet}/single`) and `uploadMultiple` (`POST`, route
+  `upload/{idPet}/multiple`), both `authLevel: "function"`, available at
+  `/api/upload/{idPet}/single` and `/api/upload/{idPet}/multiple`.
+- `src/server/functions/uploadHandler.ts`: Azure Functions adapter for the single
+  upload (`file` field). Requires auth, provisions `request.user` through
+  `authorizeUpload()` (same contract as `requireUserMiddleware`) and delegates to
+  `processImageUpload()`.
+- `src/server/functions/uploadMultipleHandler.ts`: Azure Functions adapter for
+  several photos of the same pet (`files` field, up to `MAX_FILES_MULTIPLE`).
+  Shares `authorizeUpload()` with the single handler and delegates to
+  `processImagesUpload()`.
 - `src/server/express/uploads/imageMetadata.ts`: re-encodes images with `sharp`
   to strip EXIF/XMP/GPS metadata and apply the EXIF orientation before the
   upload is analyzed or stored.
@@ -150,8 +157,9 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   upload, and the `PhotoPetLost` insert. Used by both the standalone route and
   the Azure Functions adapter.
 - `src/server/express/uploads/uploadRouter.ts`: Express router for
-  `POST /api/upload/:idUser/:idPet`, using `multer` memory storage and the shared
-  upload processor.
+  `POST /api/upload/:idPet/single` and `POST /api/upload/:idPet/multiple`, using
+  `multer` memory storage and the shared upload processors. The owner is
+  `request.user.id`, provisioned from the token.
 - `src/server/express/services`: shared `PhotoPetLost` persistence
   (zod validation, optional pet-ownership check, Prisma insert). Used by the
   upload endpoint and the `createPhotoLostPet` mutation.
@@ -195,10 +203,10 @@ Azure request flow: HTTP `/api/graphql` -> `guardRequest` (rate limit + optional
 Clerk auth) -> `graphqlHandler` -> Apollo Server -> resolvers (GraphQL context
 `{ db, auth }`) -> `context.db.petLost` -> PostgreSQL.
 
-Upload flow: HTTP `/api/upload/:idUser/:idPet` (standalone Express or Azure Functions)
--> rate limit (IP) -> Clerk auth (required) -> `requireUserMiddleware`
-(provisions `request.user`) -> `idUser`/`idPet` UUID validation -> `idUser`
-must equal `request.user.id` (`403` otherwise) -> multipart validation ->
+Upload flow: HTTP `/api/upload/:idPet/single` or `/api/upload/:idPet/multiple`
+(standalone Express: `requireUserMiddleware`; Azure: `authorizeUpload()`) -> rate
+limit (IP) -> Clerk auth (required) -> provision the local `user` from the token
+-> `idPet` UUID validation -> multipart validation ->
 `src/server/express/uploads/imageUpload.ts` ->
 `src/server/infrastructure/tigris.ts` -> `@tigrisdata/storage` `put()` ->
 `uploads/<idUser>/<idPet>/<YYYY-MM-DD>_<uuid>.<ext>` in the Tigris bucket ->
@@ -226,8 +234,8 @@ object. Both transports share the same validation, upload, and persistence code.
   Express `requireUserMiddleware` that wraps it), which delegates to
   `findOrCreateUserFromProfile()`. It is used by the `createUser` and
   `createLostPet` mutations and by `/api/upload`; do not call `db.user` from
-  resolvers or handlers. `createLostPet` derives the owner from the token, and
-  `/api/upload` rejects with `403` when `:idUser` is not `request.user.id`.
+  resolvers or handlers. `createLostPet` and the upload routes derive the owner
+  from the token, never from a client-supplied `userId`.
 - Keep token verification in `src/server/auth/clerk.ts`; do not call
   `@clerk/backend` from resolvers or handlers. Profile lookups belong to
   `src/server/auth/clerkProfile.ts` (claims, then `users.getUser`). Never log
@@ -242,10 +250,9 @@ object. Both transports share the same validation, upload, and persistence code.
   JSON bodies), accept only images up to 15 MB, verify the content signature,
   generate UUID filenames, and never trust client filenames. Re-encode with
   `src/server/express/uploads/imageMetadata.ts` before analyzing and storing so
-  EXIF/XMP/GPS metadata never reaches the bucket. The route is
-  `POST /api/upload/:idUser/:idPet` (and `/multiple`), both ids must be UUIDs,
-  and `:idUser` must match the local user provisioned from the token; respond
-  `403` when it does not.
+  EXIF/XMP/GPS metadata never reaches the bucket. The routes are
+  `POST /api/upload/:idPet/single` and `POST /api/upload/:idPet/multiple`;
+  `idPet` must be a UUID and the owner always comes from the token.
 - Persist `PhotoPetLost` through `src/server/express/services`; do not
   duplicate the insert in the upload handler or the mutation. If the insert
   fails after a Tigris upload, delete the object with `deleteImage()`.
@@ -374,7 +381,7 @@ delivery.
 - `src/server/graphql/schema.ts` is a commented-out legacy file; do not add schema
   changes there.
 - Uploads depend on Tigris availability and valid `S3_*` credentials; missing
-  configuration or a storage error makes `POST /api/upload/:idUser/:idPet` return `500`.
+  configuration or a storage error makes `POST /api/upload/:idPet/single` return `500`.
 - Objects are uploaded with public access. If the bucket forbids public objects,
   change `src/server/infrastructure/tigris.ts` to private access and return signed URLs.
 - The upload endpoint persists a `PhotoPetLost` row after the Tigris upload. If

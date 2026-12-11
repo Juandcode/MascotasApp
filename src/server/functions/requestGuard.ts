@@ -2,6 +2,7 @@ import type { HttpRequest, HttpResponseInit } from "@azure/functions";
 import {
   AuthenticationError,
   resolveAuthFromHeader,
+  resolveOptionalAuthFromHeader,
   type AuthUser,
 } from "../auth/clerk.ts";
 import {
@@ -49,7 +50,12 @@ export async function guardRequest(
   }
 
   try {
-    const auth = await resolveAuthFromHeader(request.headers.get("authorization"));
+    const header = request.headers.get("authorization");
+    // GraphQL es público: un token inválido se ignora y los resolvers deciden
+    // con `requireAuth` (mismo criterio que el servidor Express).
+    const auth = options.requireAuth
+      ? await resolveAuthFromHeader(header)
+      : await resolveOptionalAuthFromHeader(header);
 
     if (options.requireAuth && !auth) {
       throw new AuthenticationError("missing");
