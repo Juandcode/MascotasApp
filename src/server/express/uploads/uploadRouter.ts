@@ -1,4 +1,4 @@
-import express, { type NextFunction, type Request, type Response, type Router } from "express";
+import express, { type Request, type Response, type Router } from "express";
 import multer from "multer";
 import { z } from "zod";
 import {
@@ -11,6 +11,7 @@ import {
   processImageUpload,
   processImagesUpload,
 } from "./imageUpload.ts";
+import { limitContentLength, uploadErrorMiddleware } from "./middleware.ts";
 import { logger } from "../../../helpers/logger.ts";
 
 const upload = multer({
@@ -23,30 +24,11 @@ const uploadMultiple = multer({
   limits: { fileSize: MAX_FILE_SIZE_BYTES, files: MAX_FILES_MULTIPLE },
 });
 
-// Rechaza solicitudes demasiado grandes antes de leer el cuerpo
-function limitContentLength(maxBytes: number, message: string) {
-  return (request: Request, response: Response, next: NextFunction): void => {
-    const contentLength = Number(request.headers["content-length"] ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-      logger.log(
-        `[upload] rejected status=400 reason=content-length contentLength=${contentLength}`,
-      );
-      response.status(400).json({ error: message });
-      return;
-    }
-    next();
-  };
-}
-
 /**
- * Verifica que el `:idUser` de la ruta corresponda al usuario local del token.
- * Devuelve `true` cuando ya respondió (401 sin usuario, 403 si no coincide).
+ * Exige que `requireUserMiddleware` haya dejado la fila local en la request.
+ * Devuelve `true` cuando ya respondió (401 sin usuario).
  */
-function rejectIfNotOwner(
-  request: Request,
-  response: Response,
-  startedAt: number,
-): boolean {
+function rejectIfNoUser(request: Request, response: Response, startedAt: number): boolean {
   const user = request.user;
 
   if (!user) {
@@ -56,14 +38,6 @@ function rejectIfNotOwner(
     response.status(401).json({ error: "Debes iniciar sesión para realizar esta acción" });
     return true;
   }
-
-  /*if (idUser !== user.id) {
-    logger.log(
-      `[upload] rejected status=403 durationMs=${Date.now() - startedAt} reason=user-mismatch`,
-    );
-    response.status(403).json({ error: "No puedes subir fotos para otro usuario" });
-    return true;
-  }*/
 
   return false;
 }
@@ -77,16 +51,7 @@ uploadRouter.post(
   async (request: Request, response: Response) => {
     const startedAt = Date.now();
 
-    /*const parsedIdUser = z.uuid().safeParse(request.params.idUser);
-    if (!parsedIdUser.success) {
-      logger.log(
-        `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=invalid-id-user`,
-      );
-      response.status(400).json({ error: "El id de usuario no es válido" });
-      return;
-    }*/
-
-    if (rejectIfNotOwner(request, response, startedAt)) {
+    if (rejectIfNoUser(request, response, startedAt)) {
       return;
     }
 
@@ -128,7 +93,7 @@ uploadRouter.post(
 );
 
 // ---------------------------------------------------------------------
-// Varias fotos de la misma mascota: POST /:idUser/:idPet/multiple
+// Varias fotos de la misma mascota: POST /:idPet/multiple
 // Campo del formulario: "files" (hasta MAX_FILES_MULTIPLE archivos)
 // ---------------------------------------------------------------------
 uploadRouter.post(
@@ -141,16 +106,7 @@ uploadRouter.post(
   async (request: Request, response: Response) => {
     const startedAt = Date.now();
 
-    /*const parsedIdUser = z.uuid().safeParse(request.params.idUser);
-    if (!parsedIdUser.success) {
-      logger.log(
-        `[upload] rejected status=400 durationMs=${Date.now() - startedAt} reason=invalid-id-user`,
-      );
-      response.status(400).json({ error: "El id de usuario no es válido" });
-      return;
-    }*/
-
-    if (rejectIfNotOwner(request, response, startedAt)) {
+    if (rejectIfNoUser(request, response, startedAt)) {
       return;
     }
 
@@ -177,7 +133,7 @@ uploadRouter.post(
 
     const result = await processImagesUpload({
       files: files.map((file) => ({ buffer: file.buffer, mimetype: file.mimetype })),
-      idUser: request.user!.id!,
+      idUser: request.user!.id,
       idPet: parsedIdPet.data,
     });
 
@@ -194,21 +150,4 @@ uploadRouter.post(
   },
 );
 
-uploadRouter.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
-  if (error instanceof multer.MulterError) {
-    const message =
-      error.code === "LIMIT_FILE_SIZE"
-        ? "El archivo supera el máximo de 15 MB"
-        : error.code === "LIMIT_FILE_COUNT"
-          ? "Enviaste más archivos de los permitidos"
-          : error.code === "LIMIT_UNEXPECTED_FILE"
-            ? "Campo de archivo no permitido para esta ruta"
-            : "Formulario multipart inválido";
-    logger.log(`[upload] rejected status=400 reason=${error.code}`);
-    response.status(400).json({ error: message });
-    return;
-  }
-
-  logger.error("[upload] parser failure", error);
-  response.status(400).json({ error: "Formulario multipart inválido" });
-});
+uploadRouter.use(uploadErrorMiddleware);

@@ -69,17 +69,24 @@ backendmascotas/
 │   │   │   ├── repositories/
 │   │   │   │   └── prismaRepository.ts # Prisma data access (user upsert, photo insert)
 │   │   │   ├── services/
+│   │   │   │   ├── petLost.ts       # Shared lost-pet validation + creation
 │   │   │   │   ├── photoPetLost.ts  # Shared photo persistence + ownership check
 │   │   │   │   └── userAccount.ts   # Clerk profile -> local User (delegates to repository)
+│   │   │   ├── lostPets/
+│   │   │   │   ├── createLostPetWithPhotos.ts # Pet + photos with rollback
+│   │   │   │   └── lostPetRouter.ts # POST /api/pets/lost (pet + photos, atomic-ish)
 │   │   │   └── uploads/
 │   │   │       ├── imageMetadata.ts # sharp re-encode: strips EXIF/XMP/GPS
 │   │   │       ├── imageUpload.ts   # Validation, Tigris upload, PhotoPetLost insert
+│   │   │       ├── middleware.ts    # Content-length guard + multer error mapping
 │   │   │       └── uploadRouter.ts  # Standalone POST /api/upload/:idPet/single|multiple
 │   │   └── functions/
-│   │       ├── index.ts         # Azure Functions entrypoint (registers both functions)
+│   │       ├── index.ts         # Azure Functions entrypoint (registers the functions)
 │   │       ├── handler.ts       # Loads the SDL and supplies the Prisma + auth context
 │   │       ├── graphql.ts       # HTTP function definition "graphql"
 │   │       ├── requestGuard.ts  # Azure rate limit + Clerk auth guard
+│   │       ├── lostPet.ts       # HTTP function definition "createLostPet"
+│   │       ├── lostPetHandler.ts # Azure HTTP adapter for POST /api/pets/lost
 │   │       ├── uploadHandler.ts # Azure HTTP adapter for the single upload
 │   │       ├── uploadMultipleHandler.ts # Azure HTTP adapter for several photos
 │   │       └── upload.ts        # HTTP function definitions "upload"/"uploadMultiple"
@@ -98,6 +105,9 @@ backendmascotas/
 │   ├── authMiddleware.test.ts   # /graphql tolerates stale tokens, uploads 401
 │   ├── requireUserMiddleware.test.ts # Token -> local User, GraphQLError mapping
 │   ├── uploadRouter.test.ts     # Upload routes use request.user.id
+│   ├── lostPet.test.ts          # Pet + photos creation and rollback
+│   ├── lostPetRouter.test.ts    # POST /api/pets/lost route
+│   ├── lostPetAzure.test.ts     # Azure adapter for POST /api/pets/lost
 │   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
@@ -449,11 +459,12 @@ Authorization: Bearer <clerk-session-token>
   GraphQL code `UNAUTHENTICATED` for `users`, `user`, and every mutation.
   `POST /api/upload/:idPet/single` and `/multiple` also require a valid token;
   the routes provision the local `user` and take the owner from it.
+  `POST /api/pets/lost` (pet + photos in one request) requires a valid token too.
 - `/graphql` (both `GET` and `POST`) tolerates a malformed, expired, or invalid
   token: the request continues as anonymous and each resolver decides through
   `requireAuth`. That way a stale token saved by the client cannot block public
-  queries or the Apollo Sandbox. `/api/upload` stays strict and rejects with
-  HTTP `401`.
+  queries or the Apollo Sandbox. `/api/upload` and `/api/pets` stay strict and
+  reject with HTTP `401`.
 - In the React Native app, obtain the token with Clerk (for example
   `const token = await getToken()` from `useAuth()`) and pass it in the Apollo
   `Authorization` header. The app must only use the Clerk **publishable** key;
@@ -482,7 +493,7 @@ is verified, so a client cannot saturate Clerk verification or the database:
 | Endpoint          | Default burst | Default sustained | Env vars                                          |
 | ----------------- | ------------- | ----------------- | ------------------------------------------------- |
 | `/graphql`        | 20 req/s      | 300 req/min       | `RATE_LIMIT_GRAPHQL_PER_SECOND`, `..._PER_MINUTE` |
-| `/api/upload/...` | —             | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                    |
+| `/api/upload/...`, `/api/pets/...` | —   | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                    |
 
 Blocked requests return `429` with `Retry-After` and `X-RateLimit-*` headers.
 Set `RATE_LIMIT_ENABLED=false` to disable the limiter locally. The limiter is an
@@ -582,6 +593,58 @@ Invalid requests return `400` with `{ "error": "..." }` for a missing file,
 non-image or spoofed content, or a file over 15 MB. Storage failures return
 `500` with a generic message; the underlying error is logged server-side.
 
+### Create a lost pet with its photos (no orphan pets)
+
+Calling the `createLostPet` mutation and then the upload endpoint means two
+independent requests: if the upload fails, the pet stays in the database without
+photos. Use `POST /api/pets/lost` instead. It creates the pet and uploads its
+photos as one operation and, when the upload fails, it deletes the pet (and any
+photo that had already been stored) before responding.
+
+`POST /api/pets/lost` (`multipart/form-data`; `authLevel: "function"` in Azure):
+
+- Requires a valid Clerk token and provisions the local `user` from it. The
+  owner is always the token user, never a client-supplied id.
+- Text fields: `name` and `description` are required; `contact`, `color`, and
+  `race` are optional (empty values are stored as `null`); `status` is `LOST`
+  (default) or `FOUND`.
+- Images: 1 to 6 files in the `files` field, with the same type/size/metadata
+  rules as `POST /api/upload/:idPet/multiple`.
+- On success it returns `201` with `{ pet, photos, skipped, analysis }`.
+- If the upload fails, the pet is deleted and the response keeps the upload
+  status (`422` when no photo looks like the pet, `500` on storage errors) plus
+  `rolledBack: true`. If the rollback itself fails, it returns `rolledBack:
+  false` and logs the failure for manual cleanup. Invalid input returns `400`
+  with `validationErrors`.
+
+Standalone server:
+
+```bash
+curl -X POST "http://localhost:5000/api/pets/lost" \
+  -H "Authorization: Bearer <clerk-token>" \
+  -F "name=Michi" \
+  -F "description=Gato negro con collar rojo" \
+  -F "status=LOST" \
+  -F "files=@mascota-1.png" \
+  -F "files=@mascota-2.png"
+```
+
+Azure Functions:
+
+```bash
+curl -X POST "http://localhost:7071/api/pets/lost?code=<function-key>" \
+  -H "Authorization: Bearer <clerk-token>" \
+  -F "name=Michi" \
+  -F "description=Gato negro con collar rojo" \
+  -F "status=LOST" \
+  -F "files=@mascota-1.png" \
+  -F "files=@mascota-2.png"
+```
+
+The orchestration lives in
+`src/server/express/lostPets/createLostPetWithPhotos.ts` and is shared by Express
+(`lostPetRouter.ts`) and Azure Functions (`lostPetHandler.ts`).
+
 ## Local run
 
 Standalone server (default port 5000, `PORT` variable):
@@ -603,16 +666,18 @@ pnpm azure:dev
 The HTTP function `graphql` is exposed at `POST/GET /api/graphql` with
 `authLevel: "function"`. Locally, the Functions host serves it at
 `http://localhost:7071/api/graphql`. The upload functions are exposed at
-`POST /api/upload/{idPet}/single` and `POST /api/upload/{idPet}/multiple`
-(also `authLevel: "function"`). The build also copies
+`POST /api/upload/{idPet}/single` and `POST /api/upload/{idPet}/multiple`, and
+the combined creation function at `POST /api/pets/lost` (all with
+`authLevel: "function"`). The build also copies
 `src/server/graphql/schema.graphql` to
 `dist/src/server/graphql/schema.graphql`, which is where the handler reads it
 from.
 
-The standalone server exposes GraphQL on any path (including `/graphql`) and
-the upload routes `POST /api/upload/:idPet/single` and `/multiple`. It also
-exposes `GET /health` for readiness checks. `main.ts` only bootstraps the
-process; `src/server/app.ts` composes Express, Apollo, middleware, and routes.
+The standalone server exposes GraphQL on any path (including `/graphql`), the
+upload routes `POST /api/upload/:idPet/single` and `/multiple`, and
+`POST /api/pets/lost` (pet + photos with rollback). It also exposes `GET /health`
+for readiness checks. `main.ts` only bootstraps the process; `src/server/app.ts`
+composes Express, Apollo, middleware, and routes.
 
 ### Logs and Application Insights
 
@@ -699,6 +764,10 @@ handler.
 - The upload endpoint persists a `PhotoPetLost` row after the Tigris upload. If
   the database insert fails, it deletes the object from Tigris; if that cleanup
   also fails, the orphan object is logged but not retried automatically.
+- `POST /api/pets/lost` compensates instead of using a distributed transaction:
+  it creates the pet first and deletes it if the upload fails. If that rollback
+  fails (database or Tigris down), the response returns `rolledBack: false` and
+  the orphaned pet/objects are only logged, so they may need manual cleanup.
 - The upload endpoint stores `key` and `url`; the internal `embedding`
   (vector) column remains unset until an embedding pipeline is added.
 - `azure-functions-core-tools` downloads the Core Tools binary on its first
