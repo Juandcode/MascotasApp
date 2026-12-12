@@ -71,6 +71,9 @@ backendmascotas/
 │   │   │   ├── repositories/
 │   │   │   │   └── prismaRepository.ts # Prisma data access (find-or-create user, photo insert)
 │   │   │   ├── services/
+│   │   │   │   ├── analisys.ts      # CLIP analysis: type, breed, color, embeddings
+│   │   │   │   ├── razas.ts         # English CLIP labels for dog/cat breeds
+│   │   │   │   ├── razasEs.ts       # English -> Spanish breed name map
 │   │   │   │   ├── petLost.ts       # Shared lost-pet validation + creation
 │   │   │   │   ├── photoPetLost.ts  # Shared photo persistence + ownership check
 │   │   │   │   └── userAccount.ts   # Clerk profile -> local User (delegates to repository)
@@ -645,6 +648,12 @@ photo that had already been stored) before responding.
 - Images: 1 to 6 files in the `files` field, with the same type/size/metadata
   rules as `POST /api/upload/:idPet/multiple`.
 - On success it returns `201` with `{ pet, photos, skipped, analysis }`.
+  `analysis.raza`, `analysis.razasProbables[].raza` and `porFoto[].razaTop` come
+  in Spanish: CLIP classifies against the English labels in
+  `src/server/express/services/razas.ts` (better zero-shot accuracy) and
+  `src/server/express/services/razasEs.ts` maps them for the response. Add any
+  new breed to both files; `nombreRazaEs()` falls back to the original label
+  when a mapping is missing.
 - If the upload fails, the pet is deleted and the response keeps the upload
   status (`422` when no photo looks like the pet, `500` on storage errors) plus
   `rolledBack: true`. If the rollback itself fails, it returns `rolledBack:

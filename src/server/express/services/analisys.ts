@@ -1,6 +1,7 @@
 import { RawImage } from "@huggingface/transformers";
 import { loadVisionModels, type VisionModels } from "../../infrastructure/vision.ts";
 import { ETIQUETA_MESTIZO_PERRO, ETIQUETA_MESTIZO_GATO, RAZAS_PERRO, RAZAS_GATO } from "./razas.ts";
+import { nombreRazaEs } from "./razasEs.ts";
 
 type BoundingBox = { xmin: number; ymin: number; xmax: number; ymax: number };
 type Clasificador = { etiquetas: string[]; vectores: number[][] };
@@ -14,14 +15,14 @@ const TAMANO_LOTE = 32;
 const ANIMALES: Record<string, string> = {
   dog: "perro",
   cat: "gato",
-  bird: "ave",
+  /*bird: "ave",
   horse: "caballo",
   sheep: "oveja",
   cow: "vaca",
   elephant: "elefante",
   bear: "oso",
   zebra: "cebra",
-  giraffe: "jirafa",
+  giraffe: "jirafa",*/
 };
 
 const COLORES: Record<string, string> = {
@@ -274,14 +275,14 @@ export async function analizarFoto(
     resultado.raza =
       top.etiqueta === etiquetaMestiza || top.score < UMBRAL_RAZA
         ? "mestizo / criollo / no identificada"
-        : top.etiqueta;
+        : nombreRazaEs(top.etiqueta);
     resultado.razasProbables = ranking.slice(0, 3).map((r) => ({
-      raza: r.etiqueta === etiquetaMestiza ? "mestizo / criollo" : r.etiqueta,
+      raza: nombreRazaEs(r.etiqueta),
       confianza: Number(r.score.toFixed(3)),
     }));
     if (debug) {
       resultado.top10 = ranking.slice(0, 10).map((r) => ({
-        raza: r.etiqueta,
+        raza: nombreRazaEs(r.etiqueta),
         confianza: Number(r.score.toFixed(3)),
       }));
     }
@@ -563,7 +564,6 @@ export async function analizarFotos(
   const esPerro = tipoGanador === "dog";
   const esGato = tipoGanador === "cat";
   const etiquetaMestiza = esPerro ? ETIQUETA_MESTIZO_PERRO : ETIQUETA_MESTIZO_GATO;
-  const nombreRaza = (etiqueta: string): string => (etiqueta === etiquetaMestiza ? "mestizo / criollo" : etiqueta);
   let razaTopPorFoto: (string | undefined)[] = usadas.map(() => undefined);
 
   if (esPerro || esGato) {
@@ -574,20 +574,20 @@ export async function analizarFotos(
     resultado.raza =
       top.etiqueta === etiquetaMestiza || top.score < UMBRAL_RAZA
         ? "mestizo / criollo / no identificada"
-        : top.etiqueta;
+        : nombreRazaEs(top.etiqueta);
     resultado.razasProbables = ranking.slice(0, 3).map((r) => ({
-      raza: nombreRaza(r.etiqueta),
+      raza: nombreRazaEs(r.etiqueta),
       confianza: Number(r.score.toFixed(3)),
     }));
     if (debug) {
       resultado.top10 = ranking.slice(0, 10).map((r) => ({
-        raza: r.etiqueta,
+        raza: nombreRazaEs(r.etiqueta),
         confianza: Number(r.score.toFixed(3)),
       }));
     }
 
     const topPorFoto = rankingsRaza.map((r) => r[0].etiqueta);
-    razaTopPorFoto = topPorFoto.map(nombreRaza);
+    razaTopPorFoto = topPorFoto.map(nombreRazaEs);
     const coinciden = topPorFoto.filter((e) => e === top.etiqueta).length;
     resultado.concordanciaRaza = Number((coinciden / usadas.length).toFixed(2));
   }

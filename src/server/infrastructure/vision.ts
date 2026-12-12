@@ -9,7 +9,8 @@ import {
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 //const ZERO_SHOT_MODEL = "Xenova/clip-vit-base-patch32";
-const CLIP_ID = "Xenova/clip-vit-base-patch32";
+//const CLIP_ID = "Xenova/clip-vit-base-patch32";
+const CLIP_ID = "Xenova/clip-vit-large-patch14";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
 async function createVisionModels() {

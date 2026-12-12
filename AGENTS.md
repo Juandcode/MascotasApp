@@ -197,6 +197,13 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
 - `src/server/express/services`: shared `PhotoPetLost` persistence
   (zod validation, optional pet-ownership check, Prisma insert). Used by the
   upload endpoint and the `createPhotoLostPet` mutation.
+- `src/server/express/services/analisys.ts`: CLIP/DINOv2 image analysis
+  (`analizarFoto`, `analizarFotos`) for animal type, breed, color and
+  embeddings. Detection labels stay in English (`razas.ts`) and the response is
+  translated with `nombreRazaEs()` (`razasEs.ts`); a breed added to
+  `RAZAS_PERRO`/`RAZAS_GATO` must also be added to `NOMBRES_RAZA_ES`. Do not
+  translate the CLIP prompt labels themselves: English prompts give better
+  zero-shot accuracy.
 - `src/server/graphql/loggingPlugin.ts`: Apollo plugin that logs operation start,
   duration, and error codes through the shared `logger` (`src/helpers/logger.ts`).
 - `src/server/graphql/schema.graphql`: GraphQL SDL, the source of truth
