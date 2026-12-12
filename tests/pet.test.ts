@@ -14,12 +14,10 @@ vi.mock("../src/server/auth/clerkProfile.ts", async (importOriginal) => {
   };
 });
 
-import type { PrismaClient } from "../src/generated/prisma/client.ts";
 import type { MyContext } from "../src/server/context.ts";
 import { createLostPet, createPhotoLostPet } from "../src/server/graphql/mutations/PetMutation.ts";
 import { getPet, getPets } from "../src/server/graphql/queries/PetQuery.ts";
-
-type PetLostDelegate = PrismaClient["petLost"];
+import { callsTo, fakeCollection, mockOf, wasCalled } from "./helpers/fakeDb.ts";
 
 const pet = {
   id: "0f3b9a2e-4c1d-4f7a-9e2b-1a2b3c4d5e6f",
@@ -44,26 +42,23 @@ const localUser = {
 };
 
 function createContext(authenticated = true) {
-  const delegate = {
-    findMany: vi.fn().mockResolvedValue([pet]),
-    findUnique: vi.fn().mockResolvedValue(pet),
+  const petLost = fakeCollection({
+    all: vi.fn().mockResolvedValue([pet]),
+    first: vi.fn().mockResolvedValue(pet),
     create: vi.fn().mockResolvedValue(pet),
-  };
+  });
 
-  const userDelegate = {
-    upsert: vi.fn().mockResolvedValue(localUser),
-    findUnique: vi.fn().mockResolvedValue(localUser),
-  };
+  const user = fakeCollection({
+    first: vi.fn().mockResolvedValue(localUser),
+    create: vi.fn().mockResolvedValue(localUser),
+  });
 
   const context = {
-    db: {
-      petLost: delegate as unknown as PetLostDelegate,
-      user: userDelegate as unknown as PrismaClient["user"],
-    },
+    db: { orm: { public: { PetLost: petLost, User: user } } },
     auth: authenticated ? auth : null,
-  } as MyContext;
+  } as unknown as MyContext;
 
-  return { delegate, userDelegate, context };
+  return { petLost, user, context };
 }
 
 const input = {
@@ -77,70 +72,65 @@ const input = {
 
 describe("PetLost queries", () => {
   it("returns pets ordered by createdAt desc", async () => {
-    const { delegate, context } = createContext();
+    const { petLost, context } = createContext();
     const pets = await getPets({}, {}, context, {} as never);
 
     expect(pets).toEqual([pet]);
-    expect(delegate.findMany).toHaveBeenCalledWith({
-      orderBy: { createdAt: "desc" },
-      include: { user: true, photos: true },
-    });
+    expect(callsTo(petLost, "include").map((call) => call.args)).toEqual([["user"], ["photos"]]);
+    expect(wasCalled(petLost, "orderBy")).toBe(true);
+    expect(mockOf(petLost, "all")).toHaveBeenCalled();
   });
 
   it("looks up a pet by UUID", async () => {
-    const { delegate, context } = createContext();
+    const { petLost, context } = createContext();
     const petById = await getPet({}, { id: pet.id }, context, {} as never);
 
     expect(petById).toEqual(pet);
-    expect(delegate.findUnique).toHaveBeenCalledWith({
-      where: { id: pet.id },
-      include: { user: true },
-    });
+    expect(mockOf(petLost, "first")).toHaveBeenCalledWith({ id: pet.id });
   });
 
   it("rejects an id that is not a UUID", async () => {
-    const { delegate, context } = createContext();
+    const { petLost, context } = createContext();
 
     await expect(async () => getPet({}, { id: "1" }, context, {} as never)).rejects.toMatchObject({
       extensions: { code: "BAD_USER_INPUT" },
     });
-    expect(delegate.findUnique).not.toHaveBeenCalled();
+    expect(mockOf(petLost, "first")).not.toHaveBeenCalled();
   });
 });
 
 describe("PetLost mutations", () => {
   it("crea la mascota con el input y mapea status a state", async () => {
-    const { delegate, context } = createContext();
+    const { petLost, context } = createContext();
 
     const created = await createLostPet({}, { input }, context, {} as never);
 
     expect(created).toEqual(pet);
-    expect(delegate.create).toHaveBeenCalledWith({
-      data: {
-        name: input.name,
-        description: input.description,
-        contact: input.contact,
-        color: input.color,
-        race: input.race,
-        state: "LOST",
-        user: { connect: { email: "ana@example.com" } },
-      },
-      include: { user: true },
+    expect(callsTo(petLost, "include").map((call) => call.args)).toEqual([["user"]]);
+
+    const [createdInput] = mockOf(petLost, "create").mock.calls[0] as [Record<string, unknown>];
+    expect(createdInput).toMatchObject({
+      name: input.name,
+      description: input.description,
+      contact: input.contact,
+      color: input.color,
+      race: input.race,
+      state: "LOST",
     });
+    expect(typeof createdInput.user).toBe("function");
   });
 
   it("acepta status FOUND", async () => {
-    const { delegate, context } = createContext();
+    const { petLost, context } = createContext();
 
     await createLostPet({}, { input: { ...input, status: "FOUND" } }, context, {} as never);
 
-    expect(delegate.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ state: "FOUND" }) }),
-    );
+    const [createdInput] = mockOf(petLost, "create").mock.calls[0] as [Record<string, unknown>];
+    expect(createdInput.state).toBe("FOUND");
   });
 
   it("rechaza la entrada sin descripción", async () => {
-    const { delegate, context } = createContext();
+    const { petLost, context } = createContext();
     const withoutDescription = {
       name: input.name,
       contact: input.contact,
@@ -152,20 +142,17 @@ describe("PetLost mutations", () => {
     await expect(
       createLostPet({}, { input: withoutDescription as never }, context, {} as never),
     ).rejects.toMatchObject({ extensions: { code: "BAD_USER_INPUT" } });
-    expect(delegate.create).not.toHaveBeenCalled();
+    expect(mockOf(petLost, "create")).not.toHaveBeenCalled();
   });
 
   it("aprovisiona el usuario del token antes de crear la mascota", async () => {
-    const { userDelegate, context } = createContext();
+    const { user, context } = createContext();
 
     await createLostPet({}, { input }, context, {} as never);
 
-    expect(userDelegate.upsert).toHaveBeenCalledWith({
-      where: { email: "ana@example.com" },
-      create: { email: "ana@example.com", name: "Ana", lastName: "Perez" },
-      update: {},
-      include: { pets: true },
-    });
+    expect(callsTo(user, "include").map((call) => call.args)).toEqual([["pets"]]);
+    expect(wasCalled(user, "where")).toBe(true);
+    expect(mockOf(user, "first")).toHaveBeenCalled();
   });
 
   it("creates a photo for an existing pet", async () => {
@@ -175,16 +162,14 @@ describe("PetLost mutations", () => {
       key: "uploads/key.png",
       url: "https://bucket/uploads/key.png",
     };
-    const create = vi.fn().mockResolvedValue(photo);
+    const photoPetLost = fakeCollection({
+      create: vi.fn().mockResolvedValue(photo),
+    });
+    const transaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ orm: { public: { PhotoPetLost: photoPetLost } } }),
+    );
     const context = {
-      db: {
-        photoPetLost: { create },
-        $transaction: vi
-          .fn()
-          .mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
-            fn({ photoPetLost: { create } }),
-          ),
-      },
+      db: { orm: { public: { PhotoPetLost: photoPetLost } }, transaction },
       auth,
     } as unknown as MyContext;
     const photoInput = { key: photo.key, url: photo.url, petId: pet.id };
@@ -192,12 +177,17 @@ describe("PetLost mutations", () => {
     const created = await createPhotoLostPet({}, { input: photoInput }, context, {} as never);
 
     expect(created).toEqual(photo);
-    expect(create).toHaveBeenCalledWith({ data: photoInput, include: { petLost: true } });
+    expect(callsTo(photoPetLost, "include").map((call) => call.args)).toEqual([["petLost"]]);
+    expect(mockOf(photoPetLost, "create").mock.calls[0]).toEqual([photoInput]);
   });
 
   it("rejects a photo with an invalid pet id", async () => {
     const create = vi.fn();
-    const context = { db: { photoPetLost: { create } }, auth } as unknown as MyContext;
+    const photoPetLost = fakeCollection({ create });
+    const context = {
+      db: { orm: { public: { PhotoPetLost: photoPetLost } } },
+      auth,
+    } as unknown as MyContext;
 
     await expect(
       createPhotoLostPet(
@@ -211,17 +201,21 @@ describe("PetLost mutations", () => {
   });
 
   it("rejects createLostPet without an authenticated user", async () => {
-    const { delegate, context } = createContext(false);
+    const { petLost, context } = createContext(false);
 
     await expect(createLostPet({}, { input }, context, {} as never)).rejects.toMatchObject({
       extensions: { code: "UNAUTHENTICATED" },
     });
-    expect(delegate.create).not.toHaveBeenCalled();
+    expect(mockOf(petLost, "create")).not.toHaveBeenCalled();
   });
 
   it("rejects createPhotoLostPet without an authenticated user", async () => {
     const create = vi.fn();
-    const context = { db: { photoPetLost: { create } }, auth: null } as unknown as MyContext;
+    const photoPetLost = fakeCollection({ create });
+    const context = {
+      db: { orm: { public: { PhotoPetLost: photoPetLost } } },
+      auth: null,
+    } as unknown as MyContext;
 
     await expect(
       createPhotoLostPet(

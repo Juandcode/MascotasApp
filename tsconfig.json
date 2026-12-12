@@ -16,6 +16,7 @@
     "noFallthroughCasesInSwitch": true,
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true,
+    "resolveJsonModule": true,
     "types": ["node"]
   },
   "include": ["main.ts", "src/**/*.ts"],

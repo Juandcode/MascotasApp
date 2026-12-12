@@ -29,7 +29,7 @@ if (!config.authConfigured) {
 const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
   logger.log(`[server] shutting down signal=${signal}`);
   await apolloServer.stop();
-  await prisma.$disconnect();
+  await prisma.close();
   process.exit(0);
 };
 

@@ -3,7 +3,18 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "src/generated"] },
+  {
+    ignores: [
+      "dist",
+      "node_modules",
+      "src/generated",
+      "src/prisma",
+      "migrations",
+      ".agents",
+      ".claude",
+      ".opencode",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

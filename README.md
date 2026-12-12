@@ -18,7 +18,7 @@ generated with GraphQL Code Generator.
 | Upload parsing  | `multer` (memory storage)                                     |
 | Schema / types  | GraphQL Code Generator (`typescript`, `typescript-resolvers`) |
 | Scalars         | `graphql-scalars` (`DateTime`)                                |
-| ORM / database  | Prisma 7 (`prisma-client`, ESM) + `@prisma/adapter-pg`        |
+| ORM / database  | Prisma 8 (`@prisma/orm-postgres` + emitted contract)          |
 | Database        | PostgreSQL                                                    |
 | Object storage  | Tigris (`@tigrisdata/storage`, S3-compatible)                 |
 | Auth            | Clerk (`@clerk/backend` token verification)                   |
@@ -53,13 +53,15 @@ backendmascotas/
 │   │   │   ├── index.ts         # Resolver map + DateTimeResolver
 │   │   │   ├── currentUser.ts   # context.auth -> local User (get or create by email)
 │   │   │   ├── loggingPlugin.ts # Apollo plugin for shared logger / App Insights logs
-│   │   │   ├── queries/PetQuery.ts  # getPets / getPet (context.db.petLost)
-│   │   │   ├── queries/UserQuery.ts # getUsers / getUser (context.db.user)
+│   │   │   ├── queries/PetQuery.ts  # getPets / getPet (db.orm.public.PetLost)
+│   │   │   ├── queries/UserQuery.ts # getUsers / getUser (db.orm.public.User)
 │   │   │   ├── mutations/PetMutation.ts  # createLostPet / createPhotoLostPet
 │   │   │   └── mutations/UserMutation.ts # createUser (provisions user from token)
 │   │   ├── infrastructure/
-│   │   │   ├── prisma.ts        # PrismaClient + pg adapter and .env loading
+│   │   │   ├── prisma.ts        # Prisma 8 client (contract + lazy pg pool) and SQL log
 │   │   │   └── tigris.ts        # Tigris upload/delete helpers (S3-compatible bucket)
+│   │   ├── db/
+│   │   │   └── models.ts        # Contract row types (User, PetLost, PhotoPetLost)
 │   │   ├── express/
 │   │   │   ├── indexs.ts        # createHttpServer: middleware, health, routes
 │   │   │   ├── authMiddleware.ts    # Verifies the Bearer token per request
@@ -67,7 +69,7 @@ backendmascotas/
 │   │   │   ├── rateLimitMiddleware.ts # Applies the per-IP limiter
 │   │   │   ├── express.d.ts     # Adds `auth` and `user` to Express.Request
 │   │   │   ├── repositories/
-│   │   │   │   └── prismaRepository.ts # Prisma data access (user upsert, photo insert)
+│   │   │   │   └── prismaRepository.ts # Prisma data access (find-or-create user, photo insert)
 │   │   │   ├── services/
 │   │   │   │   ├── petLost.ts       # Shared lost-pet validation + creation
 │   │   │   │   ├── photoPetLost.ts  # Shared photo persistence + ownership check
@@ -91,11 +93,15 @@ backendmascotas/
 │   │       ├── uploadMultipleHandler.ts # Azure HTTP adapter for several photos
 │   │       └── upload.ts        # HTTP function definitions "upload"/"uploadMultiple"
 │   └── generated/
-│       ├── graphql.ts           # Schema/resolver types from codegen (committed)
-│       └── prisma/              # Generated Prisma client (do not edit, gitignored)
+│       └── graphql.ts           # Schema/resolver types from codegen (committed)
+├── src/prisma/
+│   ├── contract.json            # Emitted Prisma 8 contract (committed)
+│   └── contract.d.ts            # Contract types used by the client (committed)
+├── migrations/
+│   ├── app/                     # Prisma 8 migrations (baseline included)
+│   └── snapshots/               # Contract snapshots referenced by migrations
 ├── prisma/
-│   ├── schema.prisma            # Data model (User, PetLost, PhotoPetLost)
-│   └── migrations/              # SQL migrations
+│   └── schema.prisma            # Data model (User, PetLost, PhotoPetLost)
 ├── scripts/
 │   └── copy-sdl.mjs             # Copies schema.graphql into dist/ during build
 ├── tests/
@@ -111,15 +117,15 @@ backendmascotas/
 │   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
-│   ├── userAccount.test.ts      # Local user upsert keyed by email
-│   ├── prismaRepository.test.ts # Concurrent email upsert (P2002) handling
+│   ├── userAccount.test.ts      # Local user provisioning keyed by email
+│   ├── prismaRepository.test.ts # Concurrent email creation (SQLSTATE 23505) handling
 │   ├── imageMetadata.test.ts    # EXIF/XMP stripping with sharp
 │   ├── upload.test.ts           # Unit tests for the upload endpoint
 │   └── azure-function.test.ts   # HTTP handler integration test
 ├── codegen.yml                  # GraphQL Code Generator configuration
 ├── host.json                    # Azure Functions configuration
 ├── local.settings.json          # Local Azure Functions settings (gitignored)
-├── prisma7.config.ts            # Prisma 7 config (schema, migrations, datasource)
+├── prisma.config.ts             # Prisma 8 config (contract, output, migrations, connection)
 ├── tsconfig.json
 ├── eslint.config.js
 ├── .prettierrc.json             # Prettier configuration
@@ -139,11 +145,15 @@ backendmascotas/
 pnpm install
 ```
 
-The `postinstall` script runs `prisma generate` automatically. If the Prisma
-client is missing, generate it manually:
+Prisma 8 has no `generate` step: the contract (`src/prisma/contract.json` and
+`contract.d.ts`) is committed and the client is built from it at runtime. After
+changing `prisma/schema.prisma`, re-emit the contract and plan/apply the
+migration:
 
 ```bash
-pnpm prisma:generate
+pnpm exec prisma contract emit
+pnpm exec prisma migration plan --name <snake_slug>
+pnpm exec prisma db migrate
 ```
 
 The GraphQL resolver types (`src/generated/graphql.ts`) are committed, but they
@@ -155,25 +165,23 @@ pnpm generate
 
 ## Code generation
 
-There are two independent generation steps:
-
-| Source                              | Command                | Output                     |
-| ----------------------------------- | ---------------------- | -------------------------- |
-| `prisma/schema.prisma`              | `pnpm prisma:generate` | `src/generated/prisma/`    |
-| `src/server/graphql/schema.graphql` | `pnpm generate`        | `src/generated/graphql.ts` |
+| Source                              | Command                          | Output                     |
+| ----------------------------------- | -------------------------------- | -------------------------- |
+| `prisma/schema.prisma`              | `pnpm exec prisma contract emit` | `src/prisma/contract.*`    |
+| `src/server/graphql/schema.graphql` | `pnpm generate`                  | `src/generated/graphql.ts` |
 
 `codegen.yml` configures GraphQL Code Generator to:
 
 - generate schema and resolver types with `typescript` and
   `typescript-resolvers`;
 - use `MyContext` (from `src/server/context.ts`) as the resolver context type;
-- map the GraphQL `PetLost` and `User` types to the Prisma `PetLost` and
-  `User` models;
+- map the GraphQL `PetLost` and `User` types to the contract row types exported
+  from `src/server/db/models.ts`;
 - map the `DateTime` scalar to JavaScript `Date`.
 
-Do not edit files under `src/generated/` by hand. The Prisma client is
-gitignored; the generated GraphQL types are committed so a clean checkout can
-typecheck without running codegen.
+Do not edit files under `src/generated/` or `src/prisma/` by hand. The generated
+GraphQL types are committed so a clean checkout can typecheck without running
+codegen.
 
 ## Environment variables
 
@@ -210,8 +218,8 @@ ENVIRONMENT=dev
   (default `20`), `RATE_LIMIT_GRAPHQL_PER_MINUTE` (default `300`), and
   `RATE_LIMIT_UPLOAD_PER_MINUTE` (default `10`) tune the per-IP limits. Set
   `RATE_LIMIT_ENABLED=false` only for local experiments.
-- `prisma7.config.ts` reads `DATABASE_URL` through `env()` and is loaded
-  automatically by Prisma.
+- `prisma.config.ts` loads `.env` through `dotenv/config` and reads
+  `DATABASE_URL` for the CLI and migrations.
 - `src/server/infrastructure/tigris.ts` reads the `S3_*` variables lazily. `S3_ENDPOINT` defaults to
   `https://t3.storage.dev`; the bucket and credentials are required for the
   upload endpoint.
@@ -227,23 +235,24 @@ ENVIRONMENT=dev
 
 ## Scripts
 
-| Script                 | Description                                                  |
-| ---------------------- | ------------------------------------------------------------ |
-| `pnpm build`           | Compiles TypeScript to `dist/` and copies the SDL            |
-| `pnpm dev`             | Standalone server with reload (`tsx watch main.ts`)          |
-| `pnpm start`           | Runs the compiled build (`node dist/main.js`)                |
-| `pnpm start:ts`        | Standalone server directly with `tsx`                        |
-| `pnpm typecheck`       | `tsc --noEmit`                                               |
-| `pnpm lint`            | `eslint .`                                                   |
-| `pnpm format`          | Formats the code with Prettier                               |
-| `pnpm test`            | Vitest, single run                                           |
-| `pnpm test:watch`      | Vitest in watch mode                                         |
-| `pnpm prisma:generate` | Generates the Prisma client                                  |
-| `pnpm prisma:migrate`  | Creates and applies migrations in development                |
-| `pnpm prisma:studio`   | Opens Prisma Studio                                          |
-| `pnpm generate`        | Runs GraphQL Code Generator (`gql-gen --config codegen.yml`) |
-| `pnpm azure:start`     | Starts Azure Functions Core Tools (`func start`)             |
-| `pnpm azure:dev`       | Builds and starts Azure Functions                            |
+| Script                            | Description                                                  |
+| --------------------------------- | ------------------------------------------------------------ |
+| `pnpm build`                      | Compiles TypeScript to `dist/` and copies the SDL            |
+| `pnpm dev`                        | Standalone server with reload (`tsx watch main.ts`)          |
+| `pnpm start`                      | Runs the compiled build (`node dist/main.js`)                |
+| `pnpm start:ts`                   | Standalone server directly with `tsx`                        |
+| `pnpm typecheck`                  | `tsc --noEmit`                                               |
+| `pnpm lint`                       | `eslint .`                                                   |
+| `pnpm format`                     | Formats the code with Prettier                               |
+| `pnpm test`                       | Vitest, single run                                           |
+| `pnpm test:watch`                 | Vitest in watch mode                                         |
+| `pnpm generate`                   | Runs GraphQL Code Generator (`gql-gen --config codegen.yml`) |
+| `pnpm exec prisma contract emit`  | Emits `src/prisma/contract.json` + `contract.d.ts`           |
+| `pnpm exec prisma migration plan` | Writes a migration package under `migrations/app/`           |
+| `pnpm exec prisma db migrate`     | Applies pending migrations to the database                   |
+| `pnpm exec prisma db verify`      | Verifies the contract signature and live schema              |
+| `pnpm azure:start`                | Starts Azure Functions Core Tools (`func start`)             |
+| `pnpm azure:dev`                  | Builds and starts Azure Functions                            |
 
 ## Database
 
@@ -251,46 +260,70 @@ Current model in `prisma/schema.prisma`:
 
 ```prisma
 model User {
-  id   String    @id @default(uuid())
-  name String
-  pets PetLost[]
+  id       String     @id @default(uuid())
+  name     String
+  lastName String     @map("last_name")
+  email    String     @unique
+  pets     PetLost[]
+
+  @@map("user")
+}
+
+enum PetStatus {
+  LOST
+  FOUND
 }
 
 model PetLost {
-  id        String         @id @default(uuid())
-  name      String
-  contact   String?
-  color     String?
-  race      String?
-  state     String         @default("perdido")
-  createdAt DateTime       @default(now()) @map("created_at")
-  photos    PhotoPetLost[]
-  userId    String
-  user      User           @relation(fields: [userId], references: [id])
+  id          String         @id @default(uuid())
+  name        String
+  description String
+  contact     String?
+  color       String?
+  race        String?
+  state       PetStatus      @default(LOST)
+  createdAt   DateTime       @default(now()) @map("created_at")
+  photos      PhotoPetLost[]
+  userId      String         @map("user_id")
+  user        User           @relation(fields: [userId], references: [id])
+
+  @@map("pet_lost")
 }
 
 model PhotoPetLost {
   id        String                      @id @default(uuid())
   petId     String                      @map("pet_id")
-  pet       PetLost                     @relation(fields: [petId], references: [id], onDelete: Cascade)
+  petLost   PetLost                     @relation(fields: [petId], references: [id], onDelete: Cascade)
   url       String
+  key       String
   embedding Unsupported("vector(768)")?
+
+  @@map("photopet_lost")
 }
 ```
 
 - Provider: `postgresql`.
-- Migrations live in `prisma/migrations/`.
-- The client is generated in `src/generated/prisma/` as ESM with `.ts`
-  extensions (`moduleFormat: "esm"`, `importFileExtension: "ts"`).
-- `prisma7.config.ts` points Prisma at `prisma/schema.prisma` and
-  `prisma/migrations/`, and provides the datasource URL.
+- `prisma/schema.prisma` is still the contract source: `prisma.config.ts` reads
+  it with `prisma7Schema(...)` and `pnpm exec prisma contract emit` writes
+  `src/prisma/contract.json` and `contract.d.ts` (both committed).
+- Migrations live in `migrations/app/<timestamp>_<name>/` and the contract
+  snapshots they reference live in `migrations/snapshots/`. The existing
+  database was baselined once with `db sign` + `migration plan`; there is no
+  `prisma/migrations/` directory any more.
+- The runtime client is built in `src/server/infrastructure/prisma.ts` with
+  `postgres({ contract, url })` from `@prisma/orm-postgres/runtime`.
 
 Typical flow after a model change:
 
 ```bash
-pnpm prisma:migrate   # creates and applies the migration
-pnpm prisma:generate  # regenerates the client
+pnpm exec prisma contract emit                       # refresh src/prisma/contract.*
+pnpm exec prisma migration plan --name <snake_slug>  # write migrations/app/...
+pnpm exec prisma db migrate                          # apply it
+pnpm exec prisma db verify                           # signature + schema check
 ```
+
+For a development database whose history does not need to be kept, `pnpm exec
+prisma db update` applies the diff without writing a migration.
 
 ## GraphQL API
 
@@ -413,23 +446,23 @@ Notes:
 - `DateTime` is implemented with `DateTimeResolver` from `graphql-scalars` and
   is serialized as an ISO-8601 string.
 - Resolvers receive the GraphQL context `MyContext`
-  (`{ db: PrismaClient; auth: AuthUser | null }`, declared in
-  `src/server/context.ts`) and query through `context.db.petLost` or
-  `context.db.user`. They do not import `prisma` directly. Both
+  (`{ db: PostgresClient<Contract>; auth: AuthUser | null }`, declared in
+  `src/server/context.ts`) and query through `context.db.orm.public.PetLost` or
+  `context.db.orm.public.User`. They do not import `prisma` directly. Both
   `src/server/app.ts` and the Azure Functions handler supply `{ db: prisma, auth }`.
 - `pets` and `pet` are public. `users`, `user`, and every mutation require a
   verified Clerk token (see [Authentication](#authentication-clerk)).
 - `createUser` is the only place that provisions local users: it resolves the
   Clerk profile from the token and creates the `user` row for that email if it
-  does not exist yet, returning the row. Call it after login and use its `id` as
-  `userId` in `createLostPet`.
+  does not exist yet, returning the row.
   An existing account is never modified: the stored name/lastName are kept even
-  if the token sends different values (the row is created once and only read
-  afterwards). Creation is concurrency-safe: `user_email_key` is unique and
-  `findOrCreateUserByEmail` returns the winning row when a concurrent call
-  inserts the same email first.
+  if the token sends different values. Creation is concurrency-safe:
+  `findOrCreateUserByEmail` looks the row up by email first and, if two calls
+  insert at once, the loser detects SQLSTATE `23505` on `user_email_key` and
+  returns the winning row.
 - `createLostPet` validates the input, maps `status` to `PetLost.state`, and
-  creates the pet with the `userId` sent by the client (call `createUser` first).
+  associates the pet with the local user provisioned from the token (never a
+  client-supplied `userId`).
 - `getPets` sorts by `createdAt` descending and includes each pet's user.
 - `getPet` validates `id` as a UUID and throws a `GraphQLError` with code
   `BAD_USER_INPUT` when it is not valid.
@@ -480,20 +513,21 @@ Authorization: Bearer <clerk-session-token>
   template includes them, and otherwise falls back to the Clerk Backend API
   (`users.getUser`) with `CLERK_SECRET_KEY`. Add the custom session token claims
   to skip the extra network call.
-- `src/server/graphql/currentUser.ts` (`requireCurrentUser`) turns
-  `context.auth` into a local `User`: it resolves the profile and upserts `user`
-  by the unique `email`, creating the row on first use. Only the `createUser`
-  mutation calls it, so user provisioning lives in a single place.
+- `src/server/auth/currentUser.ts` (`requireCurrentUser`) turns
+  `context.auth` into a local `User`: it resolves the profile and gets or creates
+  the `user` row by the unique `email`. Only the `createUser` mutation (and the
+  upload/lost-pet routes through `requireUserMiddleware`) calls it, so user
+  provisioning lives in a single place.
 
 ## Rate limiting
 
 Every GraphQL and upload request is rate limited per client IP before the token
 is verified, so a client cannot saturate Clerk verification or the database:
 
-| Endpoint          | Default burst | Default sustained | Env vars                                          |
-| ----------------- | ------------- | ----------------- | ------------------------------------------------- |
-| `/graphql`        | 20 req/s      | 300 req/min       | `RATE_LIMIT_GRAPHQL_PER_SECOND`, `..._PER_MINUTE` |
-| `/api/upload/...`, `/api/pets/...` | —   | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                    |
+| Endpoint                           | Default burst | Default sustained | Env vars                                          |
+| ---------------------------------- | ------------- | ----------------- | ------------------------------------------------- |
+| `/graphql`                         | 20 req/s      | 300 req/min       | `RATE_LIMIT_GRAPHQL_PER_SECOND`, `..._PER_MINUTE` |
+| `/api/upload/...`, `/api/pets/...` | —             | 10 req/min        | `RATE_LIMIT_UPLOAD_PER_MINUTE`                    |
 
 Blocked requests return `429` with `Retry-After` and `X-RateLimit-*` headers.
 Set `RATE_LIMIT_ENABLED=false` to disable the limiter locally. The limiter is an
@@ -614,7 +648,7 @@ photo that had already been stored) before responding.
 - If the upload fails, the pet is deleted and the response keeps the upload
   status (`422` when no photo looks like the pet, `500` on storage errors) plus
   `rolledBack: true`. If the rollback itself fails, it returns `rolledBack:
-  false` and logs the failure for manual cleanup. Invalid input returns `400`
+false` and logs the failure for manual cleanup. Invalid input returns `400`
   with `validationErrors`.
 
 Standalone server:
@@ -711,12 +745,14 @@ pnpm test
 
 Tests live in `tests/`. `pet.test.ts` and `user.test.ts` cover the `PetLost` and
 `User` queries and mutations with a mocked `{ db, auth }` context (including
-`UNAUTHENTICATED` cases), `auth.test.ts` covers token parsing and Clerk
+`UNAUTHENTICATED` cases) using the chainable ORM fakes in
+`tests/helpers/fakeDb.ts`, `auth.test.ts` covers token parsing and Clerk
 verification with a mocked `verifyToken`, `rateLimit.test.ts` covers the fixed
 window limiter, `upload.test.ts` covers image validation, storage, auth, and the
 standalone Express route with a mocked `@tigrisdata/storage` client, and
 `azure-function.test.ts` sends a real GraphQL request through the Functions
-handler.
+handler. `prismaRepository.test.ts` covers the concurrent email creation path
+with an error shaped like Prisma 8's `SqlQueryError` (`sqlState: '23505'`).
 
 ## Deploying to Azure Functions
 
@@ -740,8 +776,12 @@ handler.
 
 - Relative imports use the `.ts` extension (required by TypeScript's
   `allowImportingTsExtensions` and `rewriteRelativeImportExtensions`).
-- `src/generated/prisma/` is ignored by ESLint and git: do not edit it.
 - `src/generated/graphql.ts` is generated by `pnpm generate`: do not edit it.
+- `src/prisma/contract.json` and `src/prisma/contract.d.ts` are generated by
+  `pnpm exec prisma contract emit`: do not edit them, and commit them.
+- `migrations/` is written by the Prisma 8 CLI (`migration plan` /
+  `migration new`) and is committed. The old `prisma/migrations/` directory is
+  retired; `_prisma_migrations` remains only as historical data in the database.
 - `src/server/graphql/schema.ts` is a commented-out legacy `typeDefs` module; the SDL
   in `schema.graphql` is the source of truth.
 - Data access goes through the GraphQL context (`context.db`), not through a

@@ -1,4 +1,4 @@
-import type { User } from "../../generated/prisma/client.ts";
+import type { User } from "../db/models.ts";
 import type { AuthUser } from "../auth/clerk.ts";
 
 declare global {

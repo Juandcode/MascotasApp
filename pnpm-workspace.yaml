@@ -6,3 +6,8 @@ allowBuilds:
   prisma: true
   onnxruntime-node: true
   protobufjs: true
+minimumReleaseAgeExclude:
+  - "@prisma/composer-cli@0.43.0"
+  - "@prisma/composer-prisma-cloud@0.43.0"
+  - "@prisma/composer@0.43.0"
+  - prisma@8.0.0-rc.43

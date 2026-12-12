@@ -1,7 +1,28 @@
 import "dotenv/config";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../../generated/prisma/client.ts";
+import postgres, { type PostgresClient } from "@prisma/orm-postgres/runtime";
+import { contractFromJson } from "@prisma/orm-postgres/static";
+import type { SqlMiddleware } from "@prisma/orm-postgres/family-runtime";
+import type { Contract } from "../../prisma/contract.d.ts";
+import contractJson from "../../prisma/contract.json" with { type: "json" };
 import { logger } from "../../helpers/logger.ts";
+
+/**
+ * Contrato de Prisma 8 emitido desde `prisma/schema.prisma`
+ * (`pnpm exec prisma contract emit`). Es la única fuente de tipos del cliente.
+ */
+export const contract = contractFromJson<Contract>(contractJson);
+
+/**
+ * Logger de sentencias SQL. Solo se emite con `environment=dev` porque usa el
+ * nivel `debug` del logger compartido; nunca registra los parámetros.
+ */
+const queryLogger: SqlMiddleware = {
+  name: "query-logger",
+  familyId: "sql",
+  beforeEncode(plan) {
+    logger.debug("SQL:", plan.sql);
+  },
+};
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -9,20 +30,14 @@ if (!connectionString) {
   throw new Error("DATABASE_URL is not defined");
 }
 
-const adapter = new PrismaPg({ connectionString });
-
-export const prisma = new PrismaClient({
-  adapter,
-  log: [
-    {
-      emit: "event",
-      level: "query",
-    },
-    "error",
-  ],
+/**
+ * Cliente único de Prisma 8. La conexión es perezosa: el pool se crea en la
+ * primera consulta, así que importar este módulo no abre conexiones.
+ */
+export const prisma: PostgresClient<Contract> = postgres({
+  contract,
+  url: connectionString,
+  middleware: [queryLogger],
 });
 
-prisma.$on("query", (e) => {
-  logger.debug("SQL:", e.query);
-  logger.debug("Parámetros:", e.params);
-});
+export type Db = typeof prisma;

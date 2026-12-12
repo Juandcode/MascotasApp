@@ -20,6 +20,7 @@ vi.mock("../src/server/infrastructure/tigris.ts", async (importOriginal) => {
 
 import { createLostPetWithPhotos } from "../src/server/express/lostPets/createLostPetWithPhotos.ts";
 import { normalizePetFields } from "../src/server/express/services/petLost.ts";
+import { callsTo, fakeCollection, mockOf } from "./helpers/fakeDb.ts";
 
 const owner = {
   id: "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f",
@@ -51,18 +52,21 @@ const photo = {
 const files = [{ buffer: Buffer.from("fake-image"), mimetype: "image/png" }];
 
 function createDb() {
+  const petLost = fakeCollection({
+    create: vi.fn().mockResolvedValue(pet),
+    delete: vi.fn().mockResolvedValue(pet),
+  });
+
+  const photoPetLost = fakeCollection({
+    all: vi.fn().mockResolvedValue([]),
+  });
+
   return {
-    petLost: {
-      create: vi.fn().mockResolvedValue(pet),
-      delete: vi.fn().mockResolvedValue(pet),
-    },
-    photoPetLost: {
-      findMany: vi.fn().mockResolvedValue([]),
-    },
+    petLost,
+    photoPetLost,
+    db: { orm: { public: { PetLost: petLost, PhotoPetLost: photoPetLost } } },
   };
 }
-
-type Db = ReturnType<typeof createDb>;
 
 const formFields = {
   name: "Michi",
@@ -86,7 +90,7 @@ beforeEach(() => {
 
 describe("createLostPetWithPhotos", () => {
   it("crea la mascota y sube sus fotos en una sola operación", async () => {
-    const db = createDb();
+    const { petLost, db } = createDb();
 
     const result = await createLostPetWithPhotos({
       pet: normalizePetFields(formFields),
@@ -105,29 +109,30 @@ describe("createLostPetWithPhotos", () => {
         analysis: { tipo: "gato", fotosAnalizadas: 1 },
       },
     });
-    expect(db.petLost.create).toHaveBeenCalledWith({
-      data: {
-        name: "Michi",
-        description: "Gato negro con collar rojo",
-        contact: null,
-        color: null,
-        race: null,
-        state: "LOST",
-        user: { connect: { email: owner.email } },
-      },
-      include: { user: true },
+    expect(callsTo(petLost, "include").map((call) => call.args)).toEqual([["user"]]);
+
+    const [createdInput] = mockOf(petLost, "create").mock.calls[0] as [Record<string, unknown>];
+    expect(createdInput).toMatchObject({
+      name: "Michi",
+      description: "Gato negro con collar rojo",
+      contact: null,
+      color: null,
+      race: null,
+      state: "LOST",
     });
+    expect(typeof createdInput.user).toBe("function");
+
     expect(processImagesUpload).toHaveBeenCalledWith({
       files,
       idUser: owner.id,
       idPet: pet.id,
     });
-    expect(db.petLost.delete).not.toHaveBeenCalled();
+    expect(mockOf(petLost, "delete")).not.toHaveBeenCalled();
   });
 
   it("hace rollback de la mascota y del storage cuando la subida falla", async () => {
-    const db = createDb();
-    db.photoPetLost.findMany.mockResolvedValue([
+    const { petLost, photoPetLost, db } = createDb();
+    mockOf(photoPetLost, "all").mockResolvedValue([
       { key: "uploads/a.png" },
       { key: "uploads/b.png" },
     ]);
@@ -150,18 +155,17 @@ describe("createLostPetWithPhotos", () => {
       error: "Ninguna de las fotos parece ser de esta mascota",
       rolledBack: true,
     });
-    expect(db.photoPetLost.findMany).toHaveBeenCalledWith({
-      where: { petId: pet.id },
-      select: { key: true },
-    });
-    expect(db.petLost.delete).toHaveBeenCalledWith({ where: { id: pet.id } });
+    expect(callsTo(photoPetLost, "where").map((call) => call.args)).toEqual([[{ petId: pet.id }]]);
+    expect(callsTo(photoPetLost, "select").map((call) => call.args)).toEqual([["key"]]);
+    expect(callsTo(petLost, "where").map((call) => call.args)).toEqual([[{ id: pet.id }]]);
+    expect(mockOf(petLost, "delete")).toHaveBeenCalledTimes(1);
     expect(deleteImage).toHaveBeenCalledWith("uploads/a.png");
     expect(deleteImage).toHaveBeenCalledWith("uploads/b.png");
   });
 
   it("reporta rolledBack=false si el rollback falla", async () => {
-    const db = createDb();
-    db.petLost.delete.mockRejectedValue(new Error("db down"));
+    const { petLost, db } = createDb();
+    mockOf(petLost, "delete").mockRejectedValue(new Error("db down"));
     processImagesUpload.mockResolvedValue({ ok: false, status: 500, error: "boom" });
 
     const result = await createLostPetWithPhotos({
@@ -175,7 +179,7 @@ describe("createLostPetWithPhotos", () => {
   });
 
   it("no crea la mascota si no se envía ninguna imagen", async () => {
-    const db = createDb();
+    const { petLost, db } = createDb();
 
     const result = await createLostPetWithPhotos({
       pet: normalizePetFields(formFields),
@@ -190,12 +194,12 @@ describe("createLostPetWithPhotos", () => {
       error: "Debes enviar al menos una imagen de la mascota",
       rolledBack: false,
     });
-    expect(db.petLost.create).not.toHaveBeenCalled();
+    expect(mockOf(petLost, "create")).not.toHaveBeenCalled();
     expect(processImagesUpload).not.toHaveBeenCalled();
   });
 
   it("no crea la mascota con datos inválidos y devuelve los errores por campo", async () => {
-    const db = createDb();
+    const { petLost, db } = createDb();
 
     const result = await createLostPetWithPhotos({
       pet: normalizePetFields({ name: "Michi" }),
@@ -210,12 +214,12 @@ describe("createLostPetWithPhotos", () => {
       rolledBack: false,
       fieldErrors: { description: expect.any(Array) },
     });
-    expect(db.petLost.create).not.toHaveBeenCalled();
+    expect(mockOf(petLost, "create")).not.toHaveBeenCalled();
     expect(processImagesUpload).not.toHaveBeenCalled();
   });
 
   it("no conserva la mascota si el fallo ocurre después de crear la fila", async () => {
-    const db = createDb() as Db;
+    const { petLost, db } = createDb();
     processImagesUpload.mockRejectedValue(new Error("unexpected"));
 
     const result = await createLostPetWithPhotos({
@@ -226,6 +230,6 @@ describe("createLostPetWithPhotos", () => {
     });
 
     expect(result).toMatchObject({ ok: false, status: 500, rolledBack: true });
-    expect(db.petLost.delete).toHaveBeenCalledWith({ where: { id: pet.id } });
+    expect(mockOf(petLost, "delete")).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { PetLost, PrismaClient, User } from "../../../generated/prisma/client.ts";
-import { prisma } from "../../infrastructure/prisma.ts";
+import type { PetLostWithUser, User } from "../../db/models.ts";
+import { prisma, type Db } from "../../infrastructure/prisma.ts";
 
 /**
  * Validación compartida entre la mutación `createLostPet` y el endpoint
@@ -15,7 +15,7 @@ export const CreateLostPetSchema = z.object({
   status: z.enum(["LOST", "FOUND"]).default("LOST"),
 });
 
-export type PetLostWithUser = PetLost & { user: User };
+export type { PetLostWithUser };
 
 /**
  * Normaliza los campos de un formulario multipart: los textos vacíos quedan en
@@ -57,8 +57,8 @@ export type CreatePetLostResult =
  */
 export async function createPetLost(
   input: unknown,
-  owner: Pick<User, "email">,
-  db: PrismaClient = prisma,
+  owner: Pick<User, "id">,
+  db: Db = prisma,
 ): Promise<CreatePetLostResult> {
   const parsed = CreateLostPetSchema.safeParse(input);
 
@@ -73,17 +73,14 @@ export async function createPetLost(
 
   const { name, description, contact, color, race, status } = parsed.data;
 
-  const pet = await db.petLost.create({
-    data: {
-      name,
-      description,
-      contact: contact ?? null,
-      color: color ?? null,
-      race: race ?? null,
-      state: status,
-      user: { connect: { email: owner.email } },
-    },
-    include: { user: true },
+  const pet = await db.orm.public.PetLost.include("user").create({
+    name,
+    description,
+    contact: contact ?? null,
+    color: color ?? null,
+    race: race ?? null,
+    state: status,
+    user: (user) => user.connect({ id: owner.id }),
   });
 
   return { ok: true, pet };

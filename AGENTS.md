@@ -24,7 +24,9 @@ image uploads and stores them in Tigris (S3-compatible object storage).
   standalone HTTP server and upload route.
 - GraphQL Code Generator (`@graphql-codegen/cli` 8,
   `typescript`/`typescript-resolvers`) and `graphql-scalars` (`DateTime`).
-- Prisma 7.10.1 with `@prisma/adapter-pg` (PostgreSQL).
+- Prisma 8 (`prisma` 8.0.0-rc.43 + `@prisma/orm-postgres` 8.0.0-rc.28) with
+  PostgreSQL. `prisma/schema.prisma` is the contract source; the emitted contract
+  lives in `src/prisma/` and migrations in `migrations/`.
 - `@tigrisdata/storage` 3.25.0 for image uploads to a Tigris bucket.
 - Azure Functions 4 (`@azure/functions` 4.17.1) and
   `@as-integrations/azure-functions` 0.3.0.
@@ -33,7 +35,7 @@ image uploads and stores them in Tigris (S3-compatible object storage).
 ## Commands
 
 ```bash
-pnpm install          # installs dependencies and runs `prisma generate` (postinstall)
+pnpm install          # installs dependencies (no postinstall; the contract is committed)
 pnpm build            # tsc -> dist/ and copies the SDL into dist/src/server/graphql/
 pnpm dev              # standalone Express + Apollo server (GraphQL and uploads)
 pnpm start            # node dist/main.js
@@ -43,13 +45,17 @@ pnpm format           # prettier --write .
 pnpm test             # vitest run
 pnpm test:watch       # vitest
 pnpm generate         # GraphQL Code Generator (src/generated/graphql.ts)
-pnpm prisma:generate  # regenerates the Prisma client
-pnpm prisma:migrate   # development migrations
+pnpm exec prisma contract emit            # emits src/prisma/contract.json + contract.d.ts
+pnpm exec prisma migration plan --name X  # writes migrations/app/<timestamp>_X
+pnpm exec prisma db migrate               # applies pending migrations
+pnpm exec prisma db verify                # contract signature + schema check
 pnpm tigris:public    # makes the Tigris bucket publicly readable
 pnpm tigris:strip-metadata  # strips EXIF from already uploaded images (dry-run; add --apply)
 pnpm azure:start      # func start (run `pnpm build` first)
 pnpm azure:dev        # build + func start
 ```
+
+`npx` fails with `EBADDEVENGINES` in this repo; use `pnpm exec prisma ...`.
 
 ## Architecture
 
@@ -74,7 +80,9 @@ pnpm azure:dev        # build + func start
   require the local user (`requireUserMiddleware`).
 - `src/server/config.ts`: validates `PORT` and reports whether the `S3_*` upload
   settings and `CLERK_SECRET_KEY` are configured.
-- `src/server/context.ts`: declares `MyContext = { db: PrismaClient; auth: AuthUser | null }`.
+- `src/server/context.ts`: declares `MyContext = { db: Db; auth: AuthUser | null }`,
+  where `Db` is `PostgresClient<Contract>` from
+  `src/server/infrastructure/prisma.ts`.
 - `src/server/auth/clerk.ts`: reads `Authorization: Bearer <token>`, verifies the
   Clerk session token with `@clerk/backend` `verifyToken`, and returns
   `AuthUser` (`userId` = Clerk `sub`, `sessionId`, verified claims) or `null`
@@ -95,23 +103,27 @@ pnpm azure:dev        # build + func start
   `CLERK_SECRET_KEY`. Returns a `ClerkProfile`; never logs claims or the email.
 - `src/server/auth/currentUser.ts`: `requireCurrentUser(context)` resolves the
   local `User` of the current request: it requires `context.auth`, resolves the
-  Clerk profile and creates the `user` row by its unique `email` if missing.
+  Clerk profile and gets or creates the `user` row by its unique `email`.
   It is transport-agnostic (`{ db, auth }`) and used by the `createUser` and
   `createLostPet` mutations and by `requireUserMiddleware` on the upload route.
   It throws `GraphQLError` with `extensions.http.status`; Express translates it.
+- `src/server/db/models.ts`: contract row types shared by the app and codegen:
+  `User`, `PetLost`, `PhotoPetLost` (`Scalars<Model>`), plus the `With...`
+  variants (`Shape<Model, { "+": relation }>`) returned by queries that use
+  `.include(...)`.
 - `src/server/express/services/userAccount.ts`: `findOrCreateUserFromProfile()`
   normalizes the email to lowercase and resolves the display name; it delegates
   the Prisma access to the repository.
-- `src/server/express/repositories/prismaRepository.ts`: Prisma data access
+- `src/server/express/repositories/prismaRepository.ts`: Prisma 8 data access
   helpers (`findOrCreateUserByEmail`, `saveLostPetPhotos`). Accepts an optional
-  `PrismaClient` so callers can pass `context.db`; defaults to the singleton.
-  `findOrCreateUserByEmail` only inserts: it uses `upsert` with `update: {}`, so
-  an existing account is never modified (no `UPDATE` is emitted) and the stored
-  name/lastName win over the token. It relies on the unique `user_email_key`:
-  Prisma's `upsert` compiles to `SELECT` + `INSERT` (not `ON CONFLICT`), so a
-  concurrent insert raises `P2002` and the repository returns the winning row
-  instead of failing. With `@prisma/adapter-pg` the constraint name comes from
-  `meta.driverAdapterError.cause.constraint`, not `meta.target`.
+  `Db` so callers can pass `context.db`; defaults to the singleton.
+  `findOrCreateUserByEmail` looks the row up by email and creates it only when
+  missing, so an existing account is never modified (the stored name/lastName
+  win over the token). It relies on the unique index `user_email_key`: when two
+  calls insert at once, the loser receives SQLSTATE `23505` on that index and
+  the repository returns the winning row instead of failing.
+  `saveLostPetPhotos` writes the pgvector `embedding` with `db.raw.sql` because
+  the column is `Unsupported("vector(768)")` in the contract.
 - `src/server/express/authMiddleware.ts`: Express middleware that populates
   `request.auth` (declared in `src/server/express/express.d.ts`).
 - `src/server/express/requireUserMiddleware.ts`: mounted on `/api/upload` after
@@ -194,24 +206,34 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
 - `src/server/graphql/queries/PetQuery.ts` and
   `src/server/graphql/mutations/PetMutation.ts`: `PetLost` data-access logic
   typed with generated `QueryResolvers`/`MutationResolvers`. They read the
-  Prisma client from the GraphQL context (`context.db.petLost`), not from an
-  argument.
+  Prisma client from the GraphQL context (`context.db.orm.public.PetLost`), not
+  from an argument.
 - `src/server/graphql/queries/UserQuery.ts` and
   `src/server/graphql/mutations/UserMutation.ts`: user data-access logic typed
-  with generated resolver types and read from `context.db.user`.
+  with generated resolver types and read from `context.db.orm.public.User`.
+  Queries chain the Prisma 8 ORM (`include(...)`, `where(...)`, `orderBy(...)`,
+  `first(...)`, `all()`); writes need a filter and a terminal.
 - `codegen.yml`: GraphQL Code Generator config (schema path, `MyContext`,
-  `PetLost` and `User` -> Prisma model mappers, `DateTime` -> `Date`).
+  `PetLost` and `User` -> `src/server/db/models.ts` row types, `DateTime` ->
+  `Date`).
 - `src/generated/graphql.ts`: generated schema/resolver types (committed; do
   not edit).
-- `src/generated/prisma/`: generated Prisma client (ESM, `.ts` extensions;
-  gitignored).
-- `src/server/infrastructure/prisma.ts`: single `PrismaClient` instance with
-  `PrismaPg` and `.env` loading via `dotenv/config`.
+- `src/prisma/contract.json` and `src/prisma/contract.d.ts`: Prisma 8 contract
+  emitted from `prisma/schema.prisma` (committed; do not edit).
+- `migrations/app/` and `migrations/snapshots/`: Prisma 8 migration packages
+  and the contract snapshots they reference (committed). The database was
+  baselined with `db sign` + `migration plan`; the old `prisma/migrations/`
+  directory was retired.
 - `src/server/infrastructure/tigris.ts`: `uploadImage()` and `deleteImage()`
   wrappers around `@tigrisdata/storage` `put()`/`remove()`; reads `S3_BUCKET`,
   `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_ENDPOINT` lazily, uploads
   public objects, and returns `{ key, url, size, mimetype }`.
-- `prisma7.config.ts`: Prisma 7 config (schema, migrations, datasource URL).
+- `prisma.config.ts`: Prisma 8 config (`prisma7Schema("prisma/schema.prisma")`,
+  `output: "src/prisma"`, `db.connection`, `skills.agents`).
+- `src/server/infrastructure/prisma.ts`: single Prisma 8 client
+  (`postgres({ contract, url })` from `@prisma/orm-postgres/runtime`), `.env`
+  loading via `dotenv/config`, an optional debug SQL logger middleware, and the
+  exported `Db` type used by the context.
 - `scripts/copy-sdl.mjs`: copies `schema.graphql` to
   `dist/src/server/graphql/schema.graphql` as part of `pnpm build`, so the
   compiled Azure handler can read it.
@@ -223,7 +245,7 @@ Standalone request flow: `main.ts` -> `createServerApp()` ->
 
 Azure request flow: HTTP `/api/graphql` -> `guardRequest` (rate limit + optional
 Clerk auth) -> `graphqlHandler` -> Apollo Server -> resolvers (GraphQL context
-`{ db, auth }`) -> `context.db.petLost` -> PostgreSQL.
+`{ db, auth }`) -> `context.db.orm.public.PetLost` -> PostgreSQL.
 
 Upload flow: HTTP `/api/upload/:idPet/single` or `/api/upload/:idPet/multiple`
 (standalone Express: `requireUserMiddleware`; Azure: `authorizeUpload()`) -> rate
@@ -255,7 +277,8 @@ separately.
   GraphQL context in `src/server/context.ts`, and Express/Apollo composition in
   `src/server/app.ts`.
 - Keep queries and mutations separate. Access data through the GraphQL context
-  (`context.db.petLost`) instead of importing `prisma` directly.
+  (`context.db.orm.public.PetLost`, `context.db.orm.public.User`) instead of
+  importing `prisma` directly.
 - Authentication: `pets` and `pet` are public (no token). `users`, `user`, and
   every mutation require a verified Clerk token and call `requireAuth` before
   touching data. Uploads require a valid token too. Read the token only from
@@ -266,7 +289,7 @@ separately.
   Express `requireUserMiddleware` that wraps it), which delegates to
   `findOrCreateUserFromProfile()`. It is used by the `createUser` and
   `createLostPet` mutations and by `/api/upload` and `/api/pets/lost`; do not
-  call `db.user` from resolvers or handlers. `createLostPet`,
+  call `db.orm.public.User` from resolvers or handlers. `createLostPet`,
   `createLostPetWithPhotos`, and the upload routes derive the owner from the
   token, never from a client-supplied `userId`.
 - Keep token verification in `src/server/auth/clerk.ts`; do not call
@@ -278,7 +301,10 @@ separately.
   counters in handlers.
 - Change the SDL in `src/server/graphql/schema.graphql` and run `pnpm generate`;
   resolver signatures come from `src/generated/graphql.ts`.
-- Do not edit `src/generated/graphql.ts`, `src/generated/prisma/`, or `dist/`.
+- Do not edit `src/generated/graphql.ts`, `src/prisma/contract.json`,
+  `src/prisma/contract.d.ts`, the checked-in `migrations/` packages, or `dist/`.
+  The contract is refreshed with `pnpm exec prisma contract emit`; migrations
+  are written by the Prisma 8 CLI, never by hand.
 - Uploads: keep uploads out-of-band from GraphQL (Azure Functions only parses
   JSON bodies), accept only images up to 15 MB, verify the content signature,
   generate UUID filenames, and never trust client filenames. Re-encode with
@@ -342,23 +368,26 @@ separately.
 
 - Vitest tests live in `tests/`.
 - For data logic, call the resolver with a context `{ db, auth }` whose
-  `petLost` or `user` delegate is mocked (e.g.
-  `{ db: { petLost: delegate }, auth }`). Protected resolvers need an `auth`
-  object; pass `auth: null` to assert `UNAUTHENTICATED`.
+  `db.orm.public.<Model>` collections are fakes built with
+  `tests/helpers/fakeDb.ts` (`fakeCollection({ all, first, create, ... })`).
+  Protected resolvers need an `auth` object; pass `auth: null` to assert
+  `UNAUTHENTICATED`.
 - For auth, mock `@clerk/backend` `verifyToken` and cover valid, expired,
   invalid, and missing-secret cases (see `tests/auth.test.ts`). Do not require a
   real Clerk key or network access.
 - For the Clerk profile, mock `resolveClerkProfile` from
   `src/server/auth/clerkProfile.ts` (with `importOriginal`) when testing
   resolvers, and mock `createClerkClient`/`users.getUser` in
-  `tests/clerkProfile.test.ts`. The `createUser` mutation needs a `user.upsert`
-  mock in the context.
+  `tests/clerkProfile.test.ts`. The `createUser` mutation needs a
+  `db.orm.public.User` collection whose `first()` resolves `null` and whose
+  `create()` resolves the row.
 - For rate limiting, use `RateLimiter` directly with a fake clock (`now`) and
   call `resetRateLimiters()` between tests (see `tests/rateLimit.test.ts`).
-- For the user repository, mock `user.upsert`/`user.findUnique` and throw a
-  real `Prisma.PrismaClientKnownRequestError` with code `P2002` shaped like
-  `@prisma/adapter-pg` output to cover the concurrent-insert race (see
-  `tests/prismaRepository.test.ts`).
+- For the user repository, use a fake `db.orm.public.User` whose `first()`/`create()`
+  can be sequenced, and reject `create()` with an error shaped like Prisma 8's
+  `SqlQueryError` (`{ sqlState: "23505", constraint: "user_email_key" }`, also
+  wrapped in a `cause`) to cover the concurrent-insert race (see
+  `tests/prismaRepository.test.ts`). Prisma 8 does not use `P2002`.
 - For the HTTP handler, build a `Request` and assert the response (see
   `tests/azure-function.test.ts`).
 - For uploads, build a `FormData` request, set dummy `S3_*`, `DATABASE_URL`, and
@@ -366,13 +395,15 @@ separately.
   `@tigrisdata/storage` `put()`/`remove()`, `src/server/express/services`, and
   `resolveAuthFromHeader` (see `tests/upload.test.ts`). Do not require real
   credentials or a database.
-- For `createPhotoLostPet` and the ownership check, call the service with a
-  mocked `{ petLost, photoPetLost }` delegate (see `tests/photoPetLost.test.ts`).
+- For `createPhotoLostPet` and the ownership check, call the service with fake
+  `db.orm.public.PetLost` and `db.orm.public.PhotoPetLost` collections and a
+  fake `transaction(fn)` that hands the callback a `tx` with the same shape (see
+  `tests/photoPetLost.test.ts`).
 - Test the standalone upload route by mounting
   `src/server/express/uploads/uploadRouter.ts` on a real Express app and
   listening on an ephemeral port; close all connections after the test.
 - For `createLostPetWithPhotos`, mock `processImagesUpload` and `deleteImage` and
-  pass a `db` whose `petLost`/`photoPetLost` delegates are mocked; assert the
+  pass a `db` whose `PetLost`/`PhotoPetLost` collections are fakes; assert the
   rollback path deletes the pet and its storage keys (see
   `tests/lostPet.test.ts`). Test the Express route by mounting
   `src/server/express/lostPets/lostPetRouter.ts` with a fake user middleware (see
@@ -390,7 +421,8 @@ pnpm test
 pnpm typecheck
 ```
 
-Run `pnpm generate` as well when `src/server/graphql/schema.graphql` changes.
+Run `pnpm generate` as well when `src/server/graphql/schema.graphql` changes,
+and `pnpm exec prisma db verify` after a migration.
 
 ## Code best practices
 
@@ -408,14 +440,20 @@ delivery.
 - Do not commit directly to `main`: create a branch per change and open a PR.
 - Keep resolvers thin: data logic lives in `src/server/graphql/queries/` and
   `src/server/graphql/mutations/`.
-- Test each new resolver by mocking `context.db.petLost`, and cover the HTTP
-  handler with a real GraphQL request.
+- Test each new resolver by faking `context.db.orm.public.<Model>`, and cover
+  the HTTP handler with a real GraphQL request.
 - After changing the SDL, run `pnpm generate` and commit
   `src/generated/graphql.ts`.
-- Migrations: one migration per model change, and do not edit migrations that
-  have already been applied; regenerate the client with `pnpm prisma:generate`.
-- Prisma queries: use `select`/`include` to avoid unnecessary fields, and add
-  indexes through a migration when appropriate.
+- Migrations: after a model change run `pnpm exec prisma contract emit`, then
+  `pnpm exec prisma migration plan --name <snake_slug>` and
+  `pnpm exec prisma db migrate`; commit the emitted contract, the new
+  `migrations/` package, and its snapshot. Do not edit migration packages that
+  have already been applied (edit `migration.ts` and self-emit only while
+  authoring a new one).
+- Prisma queries: chain the ORM (`select`/`include` to avoid unnecessary
+  fields); writes need a `where(...)` filter and a terminal. Use `db.raw.sql`
+  only for what the ORM cannot express (pgvector here) and add indexes through
+  a migration when appropriate.
 - Errors: do not expose internal details or credentials in GraphQL responses
   or logs.
 - Documentation: update `README.md` and `AGENTS.md` when the architecture,
@@ -442,7 +480,13 @@ delivery.
   (database or storage down), the response reports `rolledBack: false` and the
   failure is logged; the orphaned pet/objects then need manual cleanup.
 - The upload endpoint stores `key` and `url`; `embedding` remains unset until an
-  embedding pipeline is added.
+  embedding pipeline is added. Prisma 8 exposes the column as
+  `Unsupported("vector(768)")`, so embeddings are written and compared only
+  through `db.raw.sql`.
+- Prisma 8 fills `@default(now())` in the database. The connection's
+  `SHOW timezone` is `UTC`, so stored timestamps keep the same meaning as with
+  Prisma 7; if a database runs with another time zone, new rows would store a
+  different local time.
 - Azure Functions only forwards `console.*` output to Application Insights when
   `APPLICATIONINSIGHTS_CONNECTION_STRING` is configured in the Function App.
 - Azure Functions downloads the Core Tools binary on its first run; the first
@@ -459,8 +503,10 @@ delivery.
 1. Understand the change in `prisma/schema.prisma` and `src/server/graphql/`.
 2. Update `src/server/graphql/schema.graphql`, then run `pnpm generate` and update the
    resolvers in `src/server/graphql/index.ts`, `queries/`, and `mutations/`.
-3. If the data model changes, run `pnpm prisma:migrate` and
-   `pnpm prisma:generate`.
-4. Add or update tests in `tests/` using a mocked `{ db, auth }` context.
+3. If the data model changes, run `pnpm exec prisma contract emit`, then
+   `pnpm exec prisma migration plan --name <snake_slug>` and
+   `pnpm exec prisma db migrate`; verify with `pnpm exec prisma db verify`.
+4. Add or update tests in `tests/` using a mocked `{ db, auth }` context built
+   with `tests/helpers/fakeDb.ts`.
 5. Run `pnpm lint`, `pnpm test`, and `pnpm typecheck`.
 6. Do not commit unless explicitly asked.

@@ -1,11 +1,12 @@
-//import type {PrismaClient} from "../../generated/prisma/client.ts";
 import type { QueryResolvers } from "../../../generated/graphql.js";
 import { GraphQLError } from "graphql";
 import { z } from "zod";
 
-export const getPets: QueryResolvers["pets"] = (_, __, contextValue) =>
-  contextValue.db.petLost.findMany({ orderBy: { createdAt: "desc" }, include: { user: true, photos: true } });
-
+export const getPets: QueryResolvers["pets"] = async (_, __, contextValue) =>
+  contextValue.db.orm.public.PetLost.include("user")
+    .include("photos")
+    .orderBy((pet) => pet.createdAt.desc())
+    .all();
 
 export const getPet: QueryResolvers["pet"] = (_, args, contextValue) => {
   const parsed = z.uuid().safeParse(args.id);
@@ -18,8 +19,5 @@ export const getPet: QueryResolvers["pet"] = (_, args, contextValue) => {
       },
     });
   }
-  return contextValue.db.petLost.findUnique({
-    where: { id: parsed.data },
-    include: { user: true },
-  });
+  return contextValue.db.orm.public.PetLost.include("user").first({ id: parsed.data });
 };

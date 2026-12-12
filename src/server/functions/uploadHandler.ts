@@ -1,7 +1,7 @@
 import type { HttpHandler, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { z } from "zod";
 import { GraphQLError } from "graphql";
-import type { User } from "../../generated/prisma/client.ts";
+import type { User } from "../db/models.ts";
 import {
   MAX_FILE_SIZE_BYTES,
   MAX_REQUEST_SIZE_BYTES,
@@ -15,9 +15,7 @@ import { prisma } from "../infrastructure/prisma.ts";
 
 export type UploadReject = (error: string, status?: number, reason?: string) => HttpResponseInit;
 
-type UploadAuthorization =
-  | { ok: true; user: User }
-  | { ok: false; response: HttpResponseInit };
+type UploadAuthorization = { ok: true; user: User } | { ok: false; response: HttpResponseInit };
 
 export function createRejecter(context: InvocationContext, startedAt: number): UploadReject {
   return (error: string, status = 400, reason = error): HttpResponseInit => {
@@ -58,11 +56,7 @@ export async function authorizeUpload(
     if (error instanceof GraphQLError) {
       return {
         ok: false,
-        response: reject(
-          error.message,
-          statusFromGraphQLError(error, 401),
-          "user-provisioning",
-        ),
+        response: reject(error.message, statusFromGraphQLError(error, 401), "user-provisioning"),
       };
     }
 

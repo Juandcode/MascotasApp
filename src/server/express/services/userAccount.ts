@@ -1,4 +1,5 @@
-import type { PrismaClient, User } from "../../../generated/prisma/client.ts";
+import type { User } from "../../db/models.ts";
+import type { Db } from "../../infrastructure/prisma.ts";
 import type { ClerkProfile } from "../../auth/clerkProfile.ts";
 import { prismaRepository } from "../repositories/prismaRepository.ts";
 
@@ -17,10 +18,7 @@ function displayName(profile: ClerkProfile): string {
  * nombre cuando Clerk no lo informa; el acceso a Prisma vive en
  * `prismaRepository`.
  */
-export async function findOrCreateUserFromProfile(
-  profile: ClerkProfile,
-  db: PrismaClient,
-): Promise<User> {
+export async function findOrCreateUserFromProfile(profile: ClerkProfile, db: Db): Promise<User> {
   const email = profile.email.trim().toLowerCase();
   const name = displayName(profile);
   const lastName = profile.lastName.trim();

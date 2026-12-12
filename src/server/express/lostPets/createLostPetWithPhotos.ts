@@ -1,7 +1,7 @@
-import type { PrismaClient, User } from "../../../generated/prisma/client.ts";
+import type { User } from "../../db/models.ts";
 import { toErrorResult, type HttpErrorStatus } from "../../../helpers/errors.ts";
 import { logger } from "../../../helpers/logger.ts";
-import { prisma } from "../../infrastructure/prisma.ts";
+import { prisma, type Db } from "../../infrastructure/prisma.ts";
 import { deleteImage } from "../../infrastructure/tigris.ts";
 import {
   MAX_FILES_MULTIPLE,
@@ -24,7 +24,7 @@ export type CreateLostPetWithPhotosInput = {
   files: { buffer: Buffer; mimetype: string }[];
   /** Usuario local aprovisionado a partir del token. */
   user: Pick<User, "id" | "email">;
-  db?: PrismaClient;
+  db?: Db;
 };
 
 export type CreateLostPetWithPhotosResult =
@@ -48,14 +48,11 @@ export type CreateLostPetWithPhotosResult =
  * igual que el resto de los borrados: si falla el storage solo quedan objetos
  * huérfanos, nunca filas apuntando a archivos que ya no existen.
  */
-export async function rollbackLostPet(petId: string, db: PrismaClient = prisma): Promise<boolean> {
+export async function rollbackLostPet(petId: string, db: Db = prisma): Promise<boolean> {
   try {
-    const photos = await db.photoPetLost.findMany({
-      where: { petId },
-      select: { key: true },
-    });
+    const photos = await db.orm.public.PhotoPetLost.where({ petId }).select("key").all();
 
-    await db.petLost.delete({ where: { id: petId } });
+    await db.orm.public.PetLost.where({ id: petId }).delete();
 
     for (const photo of photos) {
       try {

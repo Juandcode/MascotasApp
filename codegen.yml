@@ -12,5 +12,5 @@ generates:
       scalars:
         DateTime: Date
       mappers:
-        PetLost: "./prisma/client.ts#PetLost as PetLostModel"
-        User: "./prisma/client.ts#User as UserModel"
+        PetLost: "../server/db/models.ts#PetLost as PetLostModel"
+        User: "../server/db/models.ts#User as UserModel"

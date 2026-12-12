@@ -1,5 +1,5 @@
 import { GraphQLResolveInfo, GraphQLScalarType, GraphQLScalarTypeConfig } from 'graphql';
-import { PetLost as PetLostModel, User as UserModel } from './prisma/client.ts';
+import { PetLost as PetLostModel, User as UserModel } from '../server/db/models.ts';
 import { MyContext } from '../server/context.ts';
 export type Maybe<T> = T | null;
 export type InputMaybe<T> = Maybe<T>;

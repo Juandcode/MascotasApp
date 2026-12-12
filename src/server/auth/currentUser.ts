@@ -1,5 +1,5 @@
 import { GraphQLError } from "graphql";
-import type { User } from "../../generated/prisma/client.ts";
+import type { User } from "../db/models.ts";
 import { ClerkProfileError, resolveClerkProfile } from "./clerkProfile.ts";
 import { requireAuth } from "./requireAuth.ts";
 import type { MyContext } from "../context.ts";
