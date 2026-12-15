@@ -35,6 +35,8 @@ const pet = {
   color: null,
   race: null,
   state: "LOST",
+  latitude: 10.5,
+  longitude: -66.9,
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   userId: owner.id,
   user: { id: owner.id, name: "Ana", lastName: "Perez", email: owner.email },
@@ -61,16 +63,43 @@ const preparedPhoto = {
 
 const files = [{ buffer: Buffer.from("fake-image"), mimetype: "image/png" }];
 
-const analysis = { tipo: "gato", fotosAnalizadas: 1 };
+const analysis = {
+  tipo: "gato",
+  fotosAnalizadas: 1,
+  raza: "Común europeo",
+  razasProbables: [
+    { raza: "Común europeo", confianza: 0.7 },
+    { raza: "Siamés", confianza: 0.2 },
+    { raza: "Persa", confianza: 0.1 },
+  ],
+  color: "negro",
+};
+
+const petAnalysis = {
+  id: "5c7d8e9f-0a1b-4c2d-8e3f-4a5b6c7d8e9f",
+  petId: pet.id,
+  race1: "Común europeo",
+  race2: "Siamés",
+  race3: "Persa",
+  color: "negro",
+};
 
 function createDb(options: { transactionError?: Error } = {}) {
   // Colecciones separadas para `db` y para `tx`: así se comprueba que todas las
   // escrituras pasan por la transacción y no por el cliente exterior.
   const outsidePetLost = fakeCollection();
   const outsidePhotoPetLost = fakeCollection();
+  const outsideAnalysis = fakeCollection();
 
   const txPetLost = fakeCollection({
     create: vi.fn().mockResolvedValue(pet),
+  });
+
+  const txAnalysis = fakeCollection({
+    create: vi.fn().mockImplementation(async (data: Record<string, unknown>) => ({
+      ...petAnalysis,
+      ...data,
+    })),
   });
 
   const txPhotoPetLost = fakeCollection({
@@ -88,7 +117,13 @@ function createDb(options: { transactionError?: Error } = {}) {
   };
 
   const tx = {
-    orm: { public: { PetLost: txPetLost, PhotoPetLost: txPhotoPetLost } },
+    orm: {
+      public: {
+        PetLost: txPetLost,
+        PetLostAnalysis: txAnalysis,
+        PhotoPetLost: txPhotoPetLost,
+      },
+    },
     execute,
     raw,
   };
@@ -103,13 +138,21 @@ function createDb(options: { transactionError?: Error } = {}) {
   return {
     outsidePetLost,
     outsidePhotoPetLost,
+    outsideAnalysis,
     txPetLost,
+    txAnalysis,
     txPhotoPetLost,
     transaction,
     execute,
     raw,
     db: {
-      orm: { public: { PetLost: outsidePetLost, PhotoPetLost: outsidePhotoPetLost } },
+      orm: {
+        public: {
+          PetLost: outsidePetLost,
+          PetLostAnalysis: outsideAnalysis,
+          PhotoPetLost: outsidePhotoPetLost,
+        },
+      },
       transaction,
     },
   };
@@ -127,6 +170,8 @@ async function run(db: unknown) {
 const formFields = {
   name: "Michi",
   description: "Gato negro con collar rojo",
+  latitude: "10.5",
+  longitude: "-66.9",
 };
 
 beforeEach(() => {
@@ -146,7 +191,16 @@ beforeEach(() => {
 
 describe("createLostPetWithPhotos", () => {
   it("crea la mascota y sus fotos dentro de una sola transacción", async () => {
-    const { db, transaction, txPetLost, txPhotoPetLost, execute, outsidePetLost } = createDb();
+    const {
+      db,
+      transaction,
+      txPetLost,
+      txAnalysis,
+      txPhotoPetLost,
+      execute,
+      outsidePetLost,
+      outsideAnalysis,
+    } = createDb();
 
     const result = await run(db);
 
@@ -183,8 +237,24 @@ describe("createLostPetWithPhotos", () => {
       color: null,
       race: null,
       state: "LOST",
+      latitude: 10.5,
+      longitude: -66.9,
     });
     expect(typeof createdInput.user).toBe("function");
+
+    // El análisis (3 razas + color) se guarda en la misma transacción.
+    expect(wasCalled(outsideAnalysis, "create")).toBe(false);
+    expect(mockOf(txAnalysis, "create").mock.calls).toEqual([
+      [
+        {
+          petId,
+          race1: "Común europeo",
+          race2: "Siamés",
+          race3: "Persa",
+          color: "negro",
+        },
+      ],
+    ]);
 
     expect(mockOf(txPhotoPetLost, "create").mock.calls).toEqual([
       [{ key: photo.key, url: photo.url, petId }],
@@ -192,6 +262,31 @@ describe("createLostPetWithPhotos", () => {
     // El embedding se escribe con SQL crudo dentro de la misma transacción.
     expect(execute).toHaveBeenCalledTimes(1);
     expect(deleteImage).not.toHaveBeenCalled();
+  });
+
+  it("guarda el análisis con nulos si faltan razas o color", async () => {
+    const { db, txAnalysis } = createDb();
+    prepareImagesUpload.mockResolvedValue({
+      ok: true,
+      status: 201,
+      body: {
+        photos: [preparedPhoto],
+        skipped: [],
+        analysis: {
+          tipo: "perro",
+          fotosAnalizadas: 1,
+          razasProbables: [{ raza: "Beagle", confianza: 0.9 }],
+        },
+      },
+    });
+
+    const result = await run(db);
+
+    expect(result.ok).toBe(true);
+    const petId = (prepareImagesUpload.mock.calls[0][0] as { idPet: string }).idPet;
+    expect(mockOf(txAnalysis, "create").mock.calls).toEqual([
+      [{ petId, race1: "Beagle", race2: null, race3: null, color: null }],
+    ]);
   });
 
   it("no escribe en la base de datos si falla la preparación o la subida", async () => {

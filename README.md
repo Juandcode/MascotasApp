@@ -298,11 +298,26 @@ model PetLost {
   state          PetStatus              @default(LOST)
   createdAt      DateTime               @default(now()) @map("created_at")
   photos         PhotoPetLost[]
+  analysis       PetLostAnalysis?
   userId         String                 @map("user_id")
   user           User                   @relation(fields: [userId], references: [id])
   statusCreation PetLostCreationStatus  @default(PENDING_CREATION)
+  latitude       Float
+  longitude      Float
 
   @@map("pet_lost")
+}
+
+model PetLostAnalysis {
+  id      String  @id @default(uuid())
+  petId   String  @unique @map("pet_id")
+  petLost PetLost @relation(fields: [petId], references: [id], onDelete: Cascade)
+  race1   String?
+  race2   String?
+  race3   String?
+  color   String?
+
+  @@map("pet_lost_analysis")
 }
 
 model PhotoPetLost {
@@ -350,27 +365,44 @@ scalar DateTime
 type User {
   id: ID!
   name: String!
+  lastName: String!
+  email: String!
   pets: [PetLost!]!
 }
 
 type PetLost {
   id: ID!
   name: String!
+  description: String!
   contact: String
   color: String
   race: String
   state: String!
   createdAt: DateTime!
-  photos: [PhotoPetLost!]!
+  photos: [PhotoPetLost!]
   userId: String!
   user: User!
+  statusCreation: PetLostCreationStatus!
+  latitude: Float!
+  longitude: Float!
 }
 
 type PhotoPetLost {
   id: ID!
   petId: String!
-  pet: PetLost!
+  petLost: PetLost!
   url: String!
+  key: String!
+}
+
+enum PetStatus {
+  LOST
+  FOUND
+}
+
+enum PetLostCreationStatus {
+  PENDING_CREATION
+  FINISH
 }
 
 input CreateLostPetInput {
@@ -380,7 +412,14 @@ input CreateLostPetInput {
   color: String
   race: String
   status: PetStatus!
-  userId: String!
+  latitude: Float!
+  longitude: Float!
+}
+
+input CreatePhotoLostPetInput {
+  key: String!
+  url: String!
+  petId: String!
 }
 
 type Query {
@@ -392,6 +431,7 @@ type Query {
 
 type Mutation {
   createLostPet(input: CreateLostPetInput!): PetLost!
+  createPhotoLostPet(input: CreatePhotoLostPetInput!): PhotoPetLost
   createUser: User!
 }
 ```
@@ -431,7 +471,8 @@ mutation {
       color: "negro"
       race: "gato"
       status: LOST
-      userId: "<local-user-uuid>"
+      latitude: 10.5
+      longitude: -66.9
     }
   ) {
     id
@@ -649,18 +690,20 @@ non-image or spoofed content, or a file over 15 MB. Storage failures return
 Calling the `createLostPet` mutation and then the upload endpoint means two
 independent requests: if the upload fails, the pet stays in the database without
 photos. Use `POST /api/pets/lost` instead. It validates the pet, analyzes and
-uploads the photos to Tigris, and then inserts the `PetLost` row and every
-`PhotoPetLost` row (with its embedding) in a **single database transaction**: no
-pet-without-photos state can be committed. If the transaction fails, the
-uploaded objects are removed from Tigris.
+uploads the photos to Tigris, and then inserts the `PetLost` row, its
+`PetLostAnalysis` row (1 to 1: the 3 most likely breeds and the color), and
+every `PhotoPetLost` row (with its embedding) in a **single database
+transaction**: no pet-without-photos or pet-without-analysis state can be
+committed. If the transaction fails, the uploaded objects are removed from
+Tigris.
 
 `POST /api/pets/lost` (`multipart/form-data`; `authLevel: "function"` in Azure):
 
 - Requires a valid Clerk token and provisions the local `user` from it. The
   owner is always the token user, never a client-supplied id.
-- Text fields: `name` and `description` are required; `contact`, `color`, and
-  `race` are optional (empty values are stored as `null`); `status` is `LOST`
-  (default) or `FOUND`.
+- Text fields: `name`, `description`, `latitude` (-90..90), and `longitude`
+  (-90..90) are required; `contact`, `color`, and `race` are optional (empty
+  values are stored as `null`); `status` is `LOST` (default) or `FOUND`.
 - Images: 1 to 6 files in the `files` field, with the same type/size/metadata
   rules as `POST /api/upload/:idPet/multiple`.
 - On success it returns `201` with `{ pet, photos, skipped, analysis }`.
@@ -670,10 +713,18 @@ uploaded objects are removed from Tigris.
   `src/server/express/services/razasEs.ts` maps them for the response. Add any
   new breed to both files; `nombreRazaEs()` falls back to the original label
   when a mapping is missing.
+- The analysis is also persisted in `pet_lost_analysis` (table
+  `PetLostAnalysis`, 1 to 1 with `PetLost` via the unique `pet_id`):
+  `race1`/`race2`/`race3` hold `analysis.razasProbables[0..2].raza` and `color`
+  holds `analysis.color`; missing values are stored as `null`. The insert
+  (`insertPetLostAnalysis()` in
+  `src/server/express/services/petLostAnalysis.ts`) runs inside the same
+  transaction as the pet and its photos.
 - If the analysis or the Tigris upload fails (before any database write), the
   response keeps the upload status (`422` when no photo looks like the pet, `500`
   on storage errors) and nothing is persisted. If the database transaction fails,
-  the pet and photo rows are rolled back, the uploaded objects are deleted, and
+  the pet, analysis, and photo rows are rolled back, the uploaded objects are
+  deleted, and
   the response returns `500` with `rolledBack: true`. If that cleanup also fails,
   it returns `rolledBack: false` and logs the failure for manual cleanup. Invalid
   input returns `400` with `validationErrors`.
@@ -687,6 +738,8 @@ curl -X POST "http://localhost:5000/api/pets/lost" \
   -H "Authorization: Bearer <clerk-token>" \
   -F "name=Michi" \
   -F "description=Gato negro con collar rojo" \
+  -F "latitude=10.5" \
+  -F "longitude=-66.9" \
   -F "status=LOST" \
   -F "files=@mascota-1.png" \
   -F "files=@mascota-2.png"
@@ -699,6 +752,8 @@ curl -X POST "http://localhost:7071/api/pets/lost?code=<function-key>" \
   -H "Authorization: Bearer <clerk-token>" \
   -F "name=Michi" \
   -F "description=Gato negro con collar rojo" \
+  -F "latitude=10.5" \
+  -F "longitude=-66.9" \
   -F "status=LOST" \
   -F "files=@mascota-1.png" \
   -F "files=@mascota-2.png"
@@ -833,9 +888,30 @@ handler. `prismaRepository.test.ts` covers the concurrent email creation path
 with an error shaped like Prisma 8's `SqlQueryError` (`sqlState: '23505'`), and
 `petAppearance.test.ts`/`petRouter.test.ts` cover
 `PATCH /api/pets/finishcreation/:idPet` (`statusCreation: "FINISH"`, `null`/`""`
-clearing, 404/403, invalid body). `lostPet.test.ts` verifies that `PetLost` and
-its `PhotoPetLost` rows are inserted in one transaction and that a failed
-transaction cleans up the uploaded Tigris objects.
+clearing, 404/403, invalid body). `lostPet.test.ts` verifies that `PetLost`,
+its `PetLostAnalysis` row (3 breeds + color), and its `PhotoPetLost` rows are
+inserted in one transaction and that a failed transaction cleans up the uploaded
+Tigris objects.
+
+## Continuous integration (GitHub Actions)
+
+`.github/workflows/ci.yml` runs CI only (no deploy) on every pull request into
+`main` (`opened`, `synchronize`, `reopened`) and can be started manually with
+`workflow_dispatch`:
+
+1. **Lint, typecheck and tests**: `pnpm install --frozen-lockfile`,
+   `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+2. **Build** (needs the previous job): `pnpm build`, a check that `dist/main.js`,
+   `dist/src/server/functions/index.js`, and
+   `dist/src/server/graphql/schema.graphql` exist, and upload of `dist/` as the
+   `dist` artifact (7 days).
+
+The workflow uses Node.js 24 and the pnpm version declared in
+`packageManager` (`pnpm@12.21.0`), with the pnpm store cached by
+`actions/setup-node`. It needs no secrets: the tests set their own dummy
+`DATABASE_URL`/`CLERK_SECRET_KEY`/`S3_*` values and mock Clerk, Tigris, and
+Prisma. Runs are grouped per pull request, so a new push cancels the previous
+run.
 
 ## Deploying to Azure Functions
 

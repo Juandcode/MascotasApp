@@ -39,6 +39,7 @@ model PetLost {
   state     PetStatus      @default(LOST)
   createdAt DateTime       @default(now()) @map("created_at")
   photos    PhotoPetLost[]
+  analysis  PetLostAnalysis?
   userId    String         @map("user_id")
   user      User           @relation(fields: [userId], references: [id])
   statusCreation     PetLostCreationStatus      @default(PENDING_CREATION)
@@ -46,6 +47,20 @@ model PetLost {
   longitude Float
 
   @@map("pet_lost")
+}
+
+/// Resultado del análisis de las fotos de una mascota perdida. Relación 1 a 1
+/// con `PetLost`: las 3 razas probables (en español) y el color detectado.
+model PetLostAnalysis {
+  id      String   @id @default(uuid())
+  petId   String   @unique @map("pet_id")
+  petLost PetLost  @relation(fields: [petId], references: [id], onDelete: Cascade)
+  race1   String?
+  race2   String?
+  race3   String?
+  color   String?
+
+  @@map("pet_lost_analysis")
 }
 
 model PhotoPetLost {

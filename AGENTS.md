@@ -11,7 +11,8 @@ skill.
 
 `backendmascotas` is a GraphQL pets API built with Apollo Server and Prisma ORM
 on PostgreSQL. It runs as a standalone Express server and as Azure Functions.
-The current domain has `User`, `PetLost`, and `PhotoPetLost` entities with list,
+The current domain has `User`, `PetLost`, `PetLostAnalysis` (1 to 1 with
+`PetLost`), and `PhotoPetLost` entities with list,
 get by id, and create operations, plus a dedicated HTTP endpoint that validates
 image uploads and stores them in Tigris (S3-compatible object storage).
 
@@ -56,6 +57,19 @@ pnpm azure:dev        # build + func start
 ```
 
 `npx` fails with `EBADDEVENGINES` in this repo; use `pnpm exec prisma ...`.
+
+## CI
+
+`.github/workflows/ci.yml` is CI only (no deploy). It runs on every pull request
+into `main` (`opened`, `synchronize`, `reopened`) and via `workflow_dispatch`:
+job `quality` runs `pnpm install --frozen-lockfile`, `pnpm lint`,
+`pnpm typecheck`, and `pnpm test`; job `build` (`needs: quality`) runs
+`pnpm build`, checks `dist/main.js`, `dist/src/server/functions/index.js`, and
+`dist/src/server/graphql/schema.graphql`, and uploads `dist/` as an artifact.
+It uses Node.js 24 and the pnpm version from `packageManager`
+(`pnpm@12.21.0`), needs no secrets (tests set dummy env vars and mock Clerk,
+Tigris, and Prisma), and cancels superseded runs per pull request. Keep it green:
+the same commands run locally in "Verification before delivery".
 
 ## Architecture
 
@@ -108,7 +122,8 @@ pnpm azure:dev        # build + func start
   `createLostPet` mutations and by `requireUserMiddleware` on the upload route.
   It throws `GraphQLError` with `extensions.http.status`; Express translates it.
 - `src/server/db/models.ts`: contract row types shared by the app and codegen:
-  `User`, `PetLost`, `PhotoPetLost` (`Scalars<Model>`), plus the `With...`
+  `User`, `PetLost`, `PetLostAnalysis`, `PhotoPetLost` (`Scalars<Model>`), plus
+  the `With...`
   variants (`Shape<Model, { "+": relation }>`) returned by queries that use
   `.include(...)`.
 - `src/server/express/services/userAccount.ts`: `findOrCreateUserFromProfile()`
@@ -204,11 +219,11 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   combined creation as one operation: validates `pet`, calls
   `prepareImagesUpload()` (analysis + Tigris upload, no DB writes), then opens a
   single `db.transaction()` that inserts the `PetLost` row (with a pre-generated
-  UUID so the Tigris keys already use the real pet id) and every
-  `PhotoPetLost` row with its embedding. If the transaction fails it cleans up
-  the uploaded Tigris objects; the response carries `rolledBack` (`true` when
-  the transaction rolled back and storage was cleaned). Shared by Express and
-  Azure.
+  UUID so the Tigris keys already use the real pet id), its `PetLostAnalysis`
+  row (1 to 1) and every `PhotoPetLost` row with its embedding. If the
+  transaction fails it cleans up the uploaded Tigris objects; the response
+  carries `rolledBack` (`true` when the transaction rolled back and storage was
+  cleaned). Shared by Express and Azure.
 - `src/server/express/services/petLost.ts`: `CreateLostPetSchema`,
   `UpdatePetAppearanceSchema`, `normalizePetFields()`,
   `validateCreatePetLostInput()`, `insertPetLost()`, `createPetLost()`, and
@@ -220,6 +235,12 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   (zod validation, optional pet-ownership check, `insertPhotoLostPet()` for a
   `db`/`tx` executor, Prisma insert). Used by the upload endpoint, the
   `createPhotoLostPet` mutation and the combined lost-pet transaction.
+- `src/server/express/services/petLostAnalysis.ts`: `insertPetLostAnalysis()`
+  persists the analysis result in `PetLostAnalysis` (`pet_lost_analysis`, 1 to 1
+  with `PetLost` through the unique `pet_id`): `race1`..`race3` hold
+  `analysis.razasProbables[0..2].raza` and `color` holds `analysis.color`
+  (missing values become `null`). It takes a `DbExecutor` (`db`/`tx`) and is
+  called only from the combined lost-pet transaction.
 - `src/server/express/services/analisys.ts`: CLIP/DINOv2 image analysis
   (`analizarFoto`, `analizarFotos`) for animal type, breed, color and
   embeddings. Detection labels stay in English (`razas.ts`) and the response is
@@ -293,11 +314,12 @@ Combined lost-pet flow: `POST /api/pets/lost` (Express: `lostPetRouter`; Azure:
 local `user` -> multipart validation (1..`MAX_FILES_MULTIPLE` images) ->
 `createLostPetWithPhotos()` -> validate the pet fields -> `prepareImagesUpload()`
 validates/analyzes/uploads the photos to Tigris without writing to the database
--> one `db.transaction()` inserts the `PetLost` row for the token user and all
-`PhotoPetLost` rows with their embeddings. If the transaction fails it cleans up
-the uploaded Tigris objects and reports `rolledBack`. This avoids the orphaned
-pet you get when the client calls `createLostPet` and the upload endpoint
-separately, and avoids any partial pet-without-photos state.
+-> one `db.transaction()` inserts the `PetLost` row for the token user, its
+`PetLostAnalysis` row (3 probable breeds + color) and all `PhotoPetLost` rows
+with their embeddings. If the transaction fails it cleans up the uploaded Tigris
+objects and reports `rolledBack`. This avoids the orphaned pet you get when the
+client calls `createLostPet` and the upload endpoint separately, and avoids any
+partial pet-without-photos or pet-without-analysis state.
 
 ## Required conventions
 
@@ -346,11 +368,11 @@ separately, and avoids any partial pet-without-photos state.
   must be a UUID and the owner always comes from the token.
 - The combined creation route (`POST /api/pets/lost`) must go through
   `createLostPetWithPhotos()` in
-  `src/server/express/lostPets/createLostPetWithPhotos.ts`: the `PetLost` row and
-  every `PhotoPetLost` row must be inserted inside one `db.transaction()`, after
-  the analysis/Tigris upload and before any response. If the transaction fails,
-  delete the uploaded Tigris objects; do not reimplement this in a router or
-  handler.
+  `src/server/express/lostPets/createLostPetWithPhotos.ts`: the `PetLost` row, its
+  `PetLostAnalysis` row and every `PhotoPetLost` row must be inserted inside one
+  `db.transaction()`, after the analysis/Tigris upload and before any response.
+  If the transaction fails, delete the uploaded Tigris objects; do not
+  reimplement this in a router or handler.
 - The finish-creation route (`PATCH /api/pets/finishcreation/:idPet`) must go
   through `updatePetAppearance()` in `src/server/express/services/petLost.ts`. It
   writes `race` and `color`, marks `statusCreation` as `FINISH`, requires at
@@ -441,10 +463,11 @@ separately, and avoids any partial pet-without-photos state.
   listening on an ephemeral port; close all connections after the test.
 - For `createLostPetWithPhotos`, mock `prepareImagesUpload` and `deleteImage` and
   pass a `db` whose `transaction(fn)` hands the callback a `tx` with fake
-  `PetLost`/`PhotoPetLost` collections (keep `db.orm` and `tx.orm` separate to
-  assert all inserts go through `tx`). Cover validation before upload, the
-  single-transaction inserts, and the failure path that deletes the uploaded
-  storage keys (see `tests/lostPet.test.ts`). Test the Express route by mounting
+  `PetLost`/`PetLostAnalysis`/`PhotoPetLost` collections (keep `db.orm` and
+  `tx.orm` separate to assert all inserts go through `tx`). Cover validation
+  before upload, the single-transaction inserts (including `race1`..`race3` and
+  `color`), and the failure path that deletes the uploaded storage keys (see
+  `tests/lostPet.test.ts`). Test the Express route by mounting
   `src/server/express/lostPets/lostPetRouter.ts` with a fake user middleware (see
   `tests/lostPetRouter.test.ts`) and the Azure handler by building a `FormData`
   request (see `tests/lostPetAzure.test.ts`).
@@ -518,7 +541,8 @@ delivery.
 - The upload endpoint persists a `PhotoPetLost` row after the Tigris upload. If
   the insert fails, it calls `deleteImage()`; if that cleanup also fails, the
   orphan object is only logged.
-- `POST /api/pets/lost` inserts `PetLost` and every `PhotoPetLost` row in one
+- `POST /api/pets/lost` inserts `PetLost`, its `PetLostAnalysis` row and every
+  `PhotoPetLost` row in one
   database transaction, but the Tigris uploads happen before it (they cannot
   join a DB transaction). If the DB transaction fails, the uploaded objects are
   deleted; if that cleanup also fails, the response reports `rolledBack: false`

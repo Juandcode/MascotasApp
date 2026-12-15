@@ -27,6 +27,8 @@ const pet = {
   color: "negro",
   race: "gato",
   state: "LOST",
+  latitude: 10.5,
+  longitude: -66.9,
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   userId: "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f",
 };
@@ -68,6 +70,8 @@ const input = {
   color: "negro",
   race: "gato",
   status: "LOST" as const,
+  latitude: 10.5,
+  longitude: -66.9,
 };
 
 describe("PetLost queries", () => {
@@ -116,6 +120,8 @@ describe("PetLost mutations", () => {
       color: input.color,
       race: input.race,
       state: "LOST",
+      latitude: input.latitude,
+      longitude: input.longitude,
     });
     expect(typeof createdInput.user).toBe("function");
   });
@@ -137,6 +143,8 @@ describe("PetLost mutations", () => {
       color: input.color,
       race: input.race,
       status: input.status,
+      latitude: input.latitude,
+      longitude: input.longitude,
     };
 
     await expect(

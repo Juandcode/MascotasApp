@@ -8,6 +8,10 @@
       "model": "PetLost",
       "namespace": "public"
     },
+    "pet_lost_analysis": {
+      "model": "PetLostAnalysis",
+      "namespace": "public"
+    },
     "photopet_lost": {
       "model": "PhotoPetLost",
       "namespace": "public"
@@ -118,6 +122,22 @@
               }
             },
             "relations": {
+              "analysis": {
+                "cardinality": "1:1",
+                "nullable": true,
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "petId"
+                  ]
+                },
+                "to": {
+                  "model": "PetLostAnalysis",
+                  "namespace": "public"
+                }
+              },
               "photos": {
                 "cardinality": "1:N",
                 "on": {
@@ -191,6 +211,94 @@
               },
               "namespaceId": "public",
               "table": "pet_lost"
+            }
+          },
+          "PetLostAnalysis": {
+            "fields": {
+              "color": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "id": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "petId": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "race1": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "race2": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "race3": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              }
+            },
+            "relations": {
+              "petLost": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "petId"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "PetLost",
+                  "namespace": "public"
+                }
+              }
+            },
+            "storage": {
+              "fields": {
+                "color": {
+                  "column": "color"
+                },
+                "id": {
+                  "column": "id"
+                },
+                "petId": {
+                  "column": "pet_id"
+                },
+                "race1": {
+                  "column": "race1"
+                },
+                "race2": {
+                  "column": "race2"
+                },
+                "race3": {
+                  "column": "race3"
+                }
+              },
+              "namespaceId": "public",
+              "table": "pet_lost_analysis"
             }
           },
           "PhotoPetLost": {
@@ -479,6 +587,78 @@
               },
               "uniques": []
             },
+            "pet_lost_analysis": {
+              "columns": {
+                "color": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "pet_id": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": false
+                },
+                "race1": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "race2": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
+                "race3": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                }
+              },
+              "foreignKeys": [
+                {
+                  "index": {
+                    "name": "pet_lost_analysis_pet_id_key"
+                  },
+                  "onDelete": "cascade",
+                  "onUpdate": "cascade",
+                  "source": {
+                    "columns": [
+                      "pet_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "pet_lost_analysis"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "pet_lost"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "pet_id"
+                  ],
+                  "name": "pet_lost_analysis_pet_id_key",
+                  "unique": true
+                }
+              ],
+              "primaryKey": {
+                "columns": [
+                  "id"
+                ]
+              },
+              "uniques": []
+            },
             "photopet_lost": {
               "columns": {
                 "embedding": {
@@ -600,10 +780,10 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "c0664df93e830cb27a4f4a5defe302ed4f12a51aa0194cc7838c554eb6a89a75"
+    "storageHash": "ca78e02f63856fd5fb52672cf5819692ced97e98543394f8ccdc18105a748056"
   },
   "execution": {
-    "executionHash": "ce1864a751a7323db01c51a1a13528d9738b7233b5aa4b10311a7b1bed103c86",
+    "executionHash": "b08d2f78003d6bb552df40e3a0099a3b600dd72dfdf438264c4ff39580a7fcb1",
     "mutations": {
       "defaults": [
         {
@@ -627,6 +807,17 @@
           },
           "ref": {
             "entry": "pet_lost",
+            "field": "id",
+            "namespace": "public"
+          }
+        },
+        {
+          "onCreate": {
+            "id": "uuidv4",
+            "kind": "generator"
+          },
+          "ref": {
+            "entry": "pet_lost_analysis",
             "field": "id",
             "namespace": "public"
           }

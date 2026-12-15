@@ -51,6 +51,7 @@ export type MutationCreatePhotoLostPetArgs = {
 
 export type PetLost = {
   __typename?: 'PetLost';
+  analysis?: Maybe<PetLostAnalysis>;
   color?: Maybe<Scalars['String']['output']>;
   contact?: Maybe<Scalars['String']['output']>;
   createdAt: Scalars['DateTime']['output'];
@@ -65,6 +66,15 @@ export type PetLost = {
   statusCreation: PetLostCreationStatus;
   user: User;
   userId: Scalars['String']['output'];
+};
+
+export type PetLostAnalysis = {
+  __typename?: 'PetLostAnalysis';
+  color?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  race1?: Maybe<Scalars['String']['output']>;
+  race2?: Maybe<Scalars['String']['output']>;
+  race3?: Maybe<Scalars['String']['output']>;
 };
 
 export enum PetLostCreationStatus {
@@ -195,6 +205,7 @@ export type ResolversTypes = ResolversObject<{
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   PetLost: ResolverTypeWrapper<PetLostModel>;
+  PetLostAnalysis: ResolverTypeWrapper<PetLostAnalysis>;
   PetLostCreationStatus: PetLostCreationStatus;
   PetStatus: PetStatus;
   PhotoPetLost: ResolverTypeWrapper<Omit<PhotoPetLost, 'petLost'> & { petLost: ResolversTypes['PetLost'] }>;
@@ -213,6 +224,7 @@ export type ResolversParentTypes = ResolversObject<{
   ID: Scalars['ID']['output'];
   Mutation: Record<PropertyKey, never>;
   PetLost: PetLostModel;
+  PetLostAnalysis: PetLostAnalysis;
   PhotoPetLost: Omit<PhotoPetLost, 'petLost'> & { petLost: ResolversParentTypes['PetLost'] };
   Query: Record<PropertyKey, never>;
   String: Scalars['String']['output'];
@@ -230,6 +242,7 @@ export type MutationResolvers<ContextType = MyContext, ParentType extends Resolv
 }>;
 
 export type PetLostResolvers<ContextType = MyContext, ParentType extends ResolversParentTypes['PetLost'] = ResolversParentTypes['PetLost']> = ResolversObject<{
+  analysis?: Resolver<Maybe<ResolversTypes['PetLostAnalysis']>, ParentType, ContextType>;
   color?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   contact?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   createdAt?: Resolver<ResolversTypes['DateTime'], ParentType, ContextType>;
@@ -244,6 +257,14 @@ export type PetLostResolvers<ContextType = MyContext, ParentType extends Resolve
   statusCreation?: Resolver<ResolversTypes['PetLostCreationStatus'], ParentType, ContextType>;
   user?: Resolver<ResolversTypes['User'], ParentType, ContextType>;
   userId?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+}>;
+
+export type PetLostAnalysisResolvers<ContextType = MyContext, ParentType extends ResolversParentTypes['PetLostAnalysis'] = ResolversParentTypes['PetLostAnalysis']> = ResolversObject<{
+  color?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  race1?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  race2?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
+  race3?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
 }>;
 
 export type PhotoPetLostResolvers<ContextType = MyContext, ParentType extends ResolversParentTypes['PhotoPetLost'] = ResolversParentTypes['PhotoPetLost']> = ResolversObject<{
@@ -273,6 +294,7 @@ export type Resolvers<ContextType = MyContext> = ResolversObject<{
   DateTime?: GraphQLScalarType;
   Mutation?: MutationResolvers<ContextType>;
   PetLost?: PetLostResolvers<ContextType>;
+  PetLostAnalysis?: PetLostAnalysisResolvers<ContextType>;
   PhotoPetLost?: PhotoPetLostResolvers<ContextType>;
   Query?: QueryResolvers<ContextType>;
   User?: UserResolvers<ContextType>;
