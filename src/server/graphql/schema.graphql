@@ -23,6 +23,16 @@ type PetLost {
     statusCreation: PetLostCreationStatus!
     latitude: Float!
     longitude: Float!
+    analysis: PetLostAnalysis
+}
+
+type PetLostAnalysis {
+  id: ID!
+  race1: String
+  race2: String
+  race3: String
+  color: String
+  # Opcional: solo incluye 'petLost: PetLost!' si necesitas consultar la mascota desde el análisis
 }
 
 type PhotoPetLost {

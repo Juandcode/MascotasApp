@@ -18,9 +18,9 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'c0664df93e830cb27a4f4a5defe302ed4f12a51aa0194cc7838c554eb6a89a75'>;
+  StorageHashBase<'ca78e02f63856fd5fb52672cf5819692ced97e98543394f8ccdc18105a748056'>;
 export type ExecutionHash =
-  ExecutionHashBase<'ce1864a751a7323db01c51a1a13528d9738b7233b5aa4b10311a7b1bed103c86'>;
+  ExecutionHashBase<'b08d2f78003d6bb552df40e3a0099a3b600dd72dfdf438264c4ff39580a7fcb1'>;
 export type ProfileHash =
   ProfileHashBase<'acce1918cc027c4643d54a338c3244818bcb05a68c5bf3bee655dc1ed12e8310'>;
 
@@ -339,9 +339,20 @@ export namespace Models {
     state: FieldOutputTypes['public']['PetLost']['state'];
     statusCreation: FieldOutputTypes['public']['PetLost']['statusCreation'];
     userId: FieldOutputTypes['public']['PetLost']['userId'];
+    analysis: public_PetLostAnalysis | null;
     photos: public_PhotoPetLost[];
     user: public_User;
-    readonly [RelationKeys]?: 'photos' | 'user';
+    readonly [RelationKeys]?: 'analysis' | 'photos' | 'user';
+  };
+  export type public_PetLostAnalysis = {
+    color: FieldOutputTypes['public']['PetLostAnalysis']['color'];
+    id: FieldOutputTypes['public']['PetLostAnalysis']['id'];
+    petId: FieldOutputTypes['public']['PetLostAnalysis']['petId'];
+    race1: FieldOutputTypes['public']['PetLostAnalysis']['race1'];
+    race2: FieldOutputTypes['public']['PetLostAnalysis']['race2'];
+    race3: FieldOutputTypes['public']['PetLostAnalysis']['race3'];
+    petLost: public_PetLost;
+    readonly [RelationKeys]?: 'petLost';
   };
   export type public_PhotoPetLost = {
     id: FieldOutputTypes['public']['PhotoPetLost']['id'];
@@ -364,6 +375,7 @@ export namespace Models {
 export declare const models: {
   public: {
     PetLost: Models.public_PetLost;
+    PetLostAnalysis: Models.public_PetLostAnalysis;
     PhotoPetLost: Models.public_PhotoPetLost;
     User: Models.public_User;
   };
@@ -492,6 +504,69 @@ type ContractBase = Omit<
                 },
               ];
             };
+            readonly pet_lost_analysis: {
+              columns: {
+                readonly color: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly pet_id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly race1: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly race2: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly race3: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['id'] };
+              uniques: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'pet_lost_analysis_pet_id_key';
+                  readonly columns: readonly ['pet_id'];
+                  readonly unique: true;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'pet_lost_analysis';
+                    readonly columns: readonly ['pet_id'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'pet_lost';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
+            };
             readonly photopet_lost: {
               columns: {
                 readonly embedding: {
@@ -604,6 +679,10 @@ type ContractBase = Omit<
   readonly targetFamily: 'sql';
   readonly roots: {
     readonly pet_lost: { readonly namespace: 'public' & NamespaceId; readonly model: 'PetLost' };
+    readonly pet_lost_analysis: {
+      readonly namespace: 'public' & NamespaceId;
+      readonly model: 'PetLostAnalysis';
+    };
     readonly photopet_lost: {
       readonly namespace: 'public' & NamespaceId;
       readonly model: 'PhotoPetLost';
@@ -678,6 +757,18 @@ type ContractBase = Omit<
               };
             };
             readonly relations: {
+              readonly analysis: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'PetLostAnalysis';
+                };
+                readonly cardinality: '1:1';
+                readonly nullable: true;
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['petId'];
+                };
+              };
               readonly photos: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -715,6 +806,60 @@ type ContractBase = Omit<
                 readonly state: { readonly column: 'state' };
                 readonly statusCreation: { readonly column: 'statusCreation' };
                 readonly userId: { readonly column: 'user_id' };
+              };
+            };
+          };
+          readonly PetLostAnalysis: {
+            readonly fields: {
+              readonly color: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly petId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly race1: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly race2: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly race3: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: {
+              readonly petLost: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'PetLost';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['petId'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
+            readonly storage: {
+              readonly table: 'pet_lost_analysis';
+              readonly namespaceId: 'public';
+              readonly fields: {
+                readonly color: { readonly column: 'color' };
+                readonly id: { readonly column: 'id' };
+                readonly petId: { readonly column: 'pet_id' };
+                readonly race1: { readonly column: 'race1' };
+                readonly race2: { readonly column: 'race2' };
+                readonly race3: { readonly column: 'race3' };
               };
             };
           };
@@ -852,6 +997,14 @@ type ContractBase = Omit<
           readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
           readonly ref: {
             readonly entry: 'pet_lost';
+            readonly field: 'id';
+            readonly namespace: 'public';
+          };
+        },
+        {
+          readonly onCreate: { readonly id: 'uuidv4'; readonly kind: 'generator' };
+          readonly ref: {
+            readonly entry: 'pet_lost_analysis';
             readonly field: 'id';
             readonly namespace: 'public';
           };

@@ -71,7 +71,7 @@ describe("resolveAuthFromHeader", () => {
     });
     expect(verifyTokenMock).toHaveBeenCalledWith("valid-token", {
       secretKey: "sk_test_unit",
-      clockSkewInMs: 20000,
+      clockSkewInMs: 30000,
     });
   });
 
@@ -83,7 +83,7 @@ describe("resolveAuthFromHeader", () => {
 
     expect(verifyTokenMock).toHaveBeenCalledWith("valid-token", {
       secretKey: "sk_test_unit",
-      clockSkewInMs: 20000,
+      clockSkewInMs: 30000,
       authorizedParties: ["https://app.example.com", "https://admin.example.com"],
     });
   });

@@ -11,7 +11,9 @@ import type { Scalars, Shape } from "@prisma/orm-postgres/family-contract/types"
 export type User = Scalars<Models.public_User>;
 export type PetLost = Scalars<Models.public_PetLost>;
 export type PhotoPetLost = Scalars<Models.public_PhotoPetLost>;
+export type PetLostAnalysis = Scalars<Models.public_PetLostAnalysis>;
 
 export type UserWithPets = Shape<Models.public_User, { "+": "pets" }>;
 export type PetLostWithUser = Shape<Models.public_PetLost, { "+": "user" }>;
+export type PetLostAnalysisWithPet = Shape<Models.public_PetLostAnalysis, { "+": "petLost" }>;
 export type PhotoPetLostWithPet = Shape<Models.public_PhotoPetLost, { "+": "petLost" }>;

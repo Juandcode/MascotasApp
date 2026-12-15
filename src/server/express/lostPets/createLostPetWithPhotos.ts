@@ -17,6 +17,7 @@ import {
   type PetLostWithUser,
 } from "../services/petLost.ts";
 import { insertPhotoLostPet } from "../services/photoPetLost.ts";
+import { insertPetLostAnalysis } from "../services/petLostAnalysis.ts";
 
 type PreparedOkBody = Extract<PrepareImagesUploadResult, { ok: true }>["body"];
 type MultipleUploadBody = {
@@ -83,8 +84,9 @@ async function cleanupUploadedPhotos(photos: { key: string }[]): Promise<boolean
  *
  * El análisis y la subida a Tigris ocurren antes de escribir en la base de
  * datos (para no mantener una transacción abierta durante trabajo de red). El
- * alta de `PetLost` y de todas las filas `PhotoPetLost` (con su embedding) se
- * hace en UNA sola transacción: o se confirman todas juntas o ninguna.
+ * alta de `PetLost`, de su fila `PetLostAnalysis` (1 a 1 con las 3 razas
+ * probables y el color) y de todas las filas `PhotoPetLost` (con su embedding)
+ * se hace en UNA sola transacción: o se confirman todas juntas o ninguna.
  *
  * Si la transacción falla, se eliminan los objetos ya subidos a Tigris. Si falla
  * el análisis o la subida, no se escribió nada en la base de datos.
@@ -136,7 +138,8 @@ export async function createLostPetWithPhotos(
     return { ok: false, status: prepared.status, error: prepared.error, rolledBack: false };
   }
 
-  // 3. Alta atómica: PetLost + todas las filas PhotoPetLost (y embeddings)
+  // 3. Alta atómica: PetLost + su análisis (1 a 1) + todas las filas
+  //    PhotoPetLost (y embeddings)
   const storedPhotos: StoredPhoto[] = [];
   let createdPet: PetLostWithUser | undefined;
 
@@ -144,6 +147,8 @@ export async function createLostPetWithPhotos(
     await db.transaction(async (tx) => {
       const pet = await insertPetLost(parsedPet.data, input.user, tx, petId);
       createdPet = pet;
+
+      await insertPetLostAnalysis({ petId, analysis: prepared.body.analysis }, tx);
 
       for (const photo of prepared.body.photos) {
         const row = await insertPhotoLostPet(
