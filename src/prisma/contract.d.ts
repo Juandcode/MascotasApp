@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'8b7c1311a0d001d7c097bf1defa24557c9ee58a1cd9525ac5591d176917cfedf'>;
+  StorageHashBase<'c0664df93e830cb27a4f4a5defe302ed4f12a51aa0194cc7838c554eb6a89a75'>;
 export type ExecutionHash =
   ExecutionHashBase<'ce1864a751a7323db01c51a1a13528d9738b7233b5aa4b10311a7b1bed103c86'>;
 export type ProfileHash =
@@ -332,6 +332,8 @@ export namespace Models {
     createdAt: FieldOutputTypes['public']['PetLost']['createdAt'];
     description: FieldOutputTypes['public']['PetLost']['description'];
     id: FieldOutputTypes['public']['PetLost']['id'];
+    latitude: FieldOutputTypes['public']['PetLost']['latitude'];
+    longitude: FieldOutputTypes['public']['PetLost']['longitude'];
     name: FieldOutputTypes['public']['PetLost']['name'];
     race: FieldOutputTypes['public']['PetLost']['race'];
     state: FieldOutputTypes['public']['PetLost']['state'];
@@ -416,6 +418,18 @@ type ContractBase = Omit<
                 readonly id: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly latitude: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly longitude: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
                   readonly nullable: false;
                   readonly many: false;
                 };
@@ -626,6 +640,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly latitude: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly longitude: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
               readonly name: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -686,6 +708,8 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly description: { readonly column: 'description' };
                 readonly id: { readonly column: 'id' };
+                readonly latitude: { readonly column: 'latitude' };
+                readonly longitude: { readonly column: 'longitude' };
                 readonly name: { readonly column: 'name' };
                 readonly race: { readonly column: 'race' };
                 readonly state: { readonly column: 'state' };

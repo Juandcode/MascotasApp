@@ -53,6 +53,7 @@ lostPetRouter.post(
         .json({ error: `Debes enviar al menos una imagen en el campo "${UPLOAD_FIELD_MULTIPLE}"` });
       return;
     }
+    console.log(normalizePetFields((request.body ?? {}) as Record<string, unknown>));
 
     const result = await createLostPetWithPhotos({
       pet: normalizePetFields((request.body ?? {}) as Record<string, unknown>),

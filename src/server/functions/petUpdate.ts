@@ -5,7 +5,7 @@ import { logger } from "../../helpers/logger.ts";
 app.http("updatePetAppearance", {
   methods: ["PATCH"],
   authLevel: "function",
-  route: "pets/{idPet}",
+  route: "pets/finishcreation/{idPet}",
   handler: petUpdateHandler,
 });
 

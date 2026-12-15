@@ -70,7 +70,7 @@ beforeEach(() => {
 
 describe("petRouter", () => {
   it("actualiza raza y color usando el usuario del token", async () => {
-    const response = await fetch(`${baseUrl}/api/pets/${petId}`, {
+    const response = await fetch(`${baseUrl}/api/pets/finishcreation/${petId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ race: "Beagle", color: "tricolor" }),
@@ -88,7 +88,7 @@ describe("petRouter", () => {
   });
 
   it("rechaza un id que no es UUID sin llamar al servicio", async () => {
-    const response = await fetch(`${baseUrl}/api/pets/1`, {
+    const response = await fetch(`${baseUrl}/api/pets/finishcreation/1`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ race: "Beagle" }),
@@ -106,7 +106,7 @@ describe("petRouter", () => {
       error: "La mascota no existe",
     });
 
-    const response = await fetch(`${baseUrl}/api/pets/${petId}`, {
+    const response = await fetch(`${baseUrl}/api/pets/finishcreation/${petId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ race: "Beagle" }),
@@ -123,7 +123,7 @@ describe("petRouter", () => {
       error: "La mascota no pertenece al usuario",
     });
 
-    const response = await fetch(`${baseUrl}/api/pets/${petId}`, {
+    const response = await fetch(`${baseUrl}/api/pets/finishcreation/${petId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ race: "Beagle" }),
@@ -140,7 +140,7 @@ describe("petRouter", () => {
       fieldErrors: { race: ["Invalid input"] },
     });
 
-    const response = await fetch(`${baseUrl}/api/pets/${petId}`, {
+    const response = await fetch(`${baseUrl}/api/pets/finishcreation/${petId}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ race: 42 }),
@@ -157,7 +157,7 @@ describe("petRouter", () => {
     const anonymous = await start(null);
 
     try {
-      const response = await fetch(`${anonymous.url}/api/pets/${petId}`, {
+      const response = await fetch(`${anonymous.url}/api/pets/finishcreation/${petId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ race: "Beagle" }),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { User } from "../../db/models.ts";
 import { toErrorResult, type HttpErrorStatus } from "../../../helpers/errors.ts";
 import { logger } from "../../../helpers/logger.ts";
@@ -6,12 +7,23 @@ import { deleteImage } from "../../infrastructure/tigris.ts";
 import {
   MAX_FILES_MULTIPLE,
   MAX_REQUEST_SIZE_BYTES_MULTIPLE,
-  processImagesUpload,
-  type MultipleImageUploadResult,
+  prepareImagesUpload,
+  type PrepareImagesUploadResult,
+  type StoredPhoto,
 } from "../uploads/imageUpload.ts";
-import { createPetLost, type PetLostWithUser } from "../services/petLost.ts";
+import {
+  insertPetLost,
+  validateCreatePetLostInput,
+  type PetLostWithUser,
+} from "../services/petLost.ts";
+import { insertPhotoLostPet } from "../services/photoPetLost.ts";
 
-type MultipleUploadBody = Extract<MultipleImageUploadResult, { ok: true }>["body"];
+type PreparedOkBody = Extract<PrepareImagesUploadResult, { ok: true }>["body"];
+type MultipleUploadBody = {
+  photos: StoredPhoto[];
+  skipped: PreparedOkBody["skipped"];
+  analysis: PreparedOkBody["analysis"];
+};
 
 /** Tope del cuerpo completo: las imágenes más el espacio de los campos de texto. */
 export const MAX_REQUEST_SIZE_BYTES_LOST_PET = MAX_REQUEST_SIZE_BYTES_MULTIPLE + 1024 * 1024;
@@ -19,7 +31,7 @@ export const MAX_REQUEST_SIZE_BYTES_LOST_PET = MAX_REQUEST_SIZE_BYTES_MULTIPLE +
 export const MAX_FILES_LOST_PET = MAX_FILES_MULTIPLE;
 
 export type CreateLostPetWithPhotosInput = {
-  /** Campos crudos de la mascota; `createPetLost` los valida con zod. */
+  /** Campos crudos de la mascota; se validan con zod antes de subir nada. */
   pet: unknown;
   files: { buffer: Buffer; mimetype: string }[];
   /** Usuario local aprovisionado a partir del token. */
@@ -37,46 +49,45 @@ export type CreateLostPetWithPhotosResult =
       ok: false;
       status: HttpErrorStatus;
       error: string;
-      /** `true` si la mascota creada se eliminó tras fallar la subida. */
+      /**
+       * `true` si la transacción se revirtió y los objetos ya subidos a Tigris
+       * se eliminaron (no quedó nada persistido).
+       */
       rolledBack: boolean;
       fieldErrors?: Record<string, string[] | undefined>;
     };
 
 /**
- * Deshace la creación: borra la mascota (y sus filas de fotos en cascada) y
- * después los objetos de Tigris. Primero la base de datos y luego el storage,
- * igual que el resto de los borrados: si falla el storage solo quedan objetos
- * huérfanos, nunca filas apuntando a archivos que ya no existen.
+ * Borra de Tigris los objetos subidos antes de que falle la transacción.
+ * Devuelve `true` si se eliminaron todos; `false` si alguno falló (queda
+ * huérfano y solo se registra en el log).
  */
-export async function rollbackLostPet(petId: string, db: Db = prisma): Promise<boolean> {
-  try {
-    const photos = await db.orm.public.PhotoPetLost.where({ petId }).select("key").all();
+async function cleanupUploadedPhotos(photos: { key: string }[]): Promise<boolean> {
+  let ok = true;
 
-    await db.orm.public.PetLost.where({ id: petId }).delete();
-
-    for (const photo of photos) {
-      try {
-        await deleteImage(photo.key);
-      } catch (error) {
-        logger.error(`[lost-pet] rollback storage failure key=${photo.key}`, error);
-      }
+  for (const photo of photos) {
+    try {
+      await deleteImage(photo.key);
+      logger.log(`[lost-pet] rollback storage key=${photo.key}`);
+    } catch (error) {
+      ok = false;
+      logger.error(`[lost-pet] rollback storage failure key=${photo.key}`, error);
     }
-
-    logger.log(`[lost-pet] rollback petId=${petId} photos=${photos.length}`);
-    return true;
-  } catch (error) {
-    logger.error(`[lost-pet] rollback failure petId=${petId}`, error);
-    return false;
   }
+
+  return ok;
 }
 
 /**
- * Crea la mascota perdida y sube sus fotos como una sola operación.
+ * Crea la mascota perdida y sus fotos como una sola operación.
  *
- * Si la subida falla, la mascota (y cualquier foto que se hubiera alcanzado a
- * guardar) se elimina, para que el cliente nunca quede con una mascota sin
- * fotos. Si la subida tiene éxito, aunque alguna foto se descarte, todo se
- * conserva.
+ * El análisis y la subida a Tigris ocurren antes de escribir en la base de
+ * datos (para no mantener una transacción abierta durante trabajo de red). El
+ * alta de `PetLost` y de todas las filas `PhotoPetLost` (con su embedding) se
+ * hace en UNA sola transacción: o se confirman todas juntas o ninguna.
+ *
+ * Si la transacción falla, se eliminan los objetos ya subidos a Tigris. Si falla
+ * el análisis o la subida, no se escribió nada en la base de datos.
  */
 export async function createLostPetWithPhotos(
   input: CreateLostPetWithPhotosInput,
@@ -92,37 +103,93 @@ export async function createLostPetWithPhotos(
     };
   }
 
-  const created = await createPetLost(input.pet, input.user, db);
+  // 1. Validar la mascota antes de procesar o subir imágenes
+  const parsedPet = validateCreatePetLostInput(input.pet);
 
-  if (!created.ok) {
+  if (!parsedPet.ok) {
     return {
       ok: false,
-      status: created.status,
-      error: created.error,
-      fieldErrors: created.fieldErrors,
+      status: parsedPet.status,
+      error: parsedPet.error,
+      fieldErrors: parsedPet.fieldErrors,
       rolledBack: false,
     };
   }
 
-  let upload: MultipleImageUploadResult;
+  const petId = randomUUID();
+
+  // 2. Validar, analizar y subir las fotos a Tigris sin tocar la base de datos.
+  //    La mascota todavía no existe, así que no hay fotos previas que comparar.
+  let prepared: PrepareImagesUploadResult;
   try {
-    upload = await processImagesUpload({
+    prepared = await prepareImagesUpload({
       files: input.files,
       idUser: input.user.id,
-      idPet: created.pet.id,
+      idPet: petId,
+      checkExistingPhotos: false,
     });
   } catch (error) {
-    upload = toErrorResult(error, "No se pudieron guardar las imágenes");
+    prepared = toErrorResult(error, "No se pudieron guardar las imágenes");
   }
 
-  if (!upload.ok) {
-    const rolledBack = await rollbackLostPet(created.pet.id, db);
-    return { ok: false, status: upload.status, error: upload.error, rolledBack };
+  if (!prepared.ok) {
+    return { ok: false, status: prepared.status, error: prepared.error, rolledBack: false };
+  }
+
+  // 3. Alta atómica: PetLost + todas las filas PhotoPetLost (y embeddings)
+  const storedPhotos: StoredPhoto[] = [];
+  let createdPet: PetLostWithUser | undefined;
+
+  try {
+    await db.transaction(async (tx) => {
+      const pet = await insertPetLost(parsedPet.data, input.user, tx, petId);
+      createdPet = pet;
+
+      for (const photo of prepared.body.photos) {
+        const row = await insertPhotoLostPet(
+          {
+            key: photo.key,
+            url: photo.url,
+            petId,
+            embedding: photo.embedding,
+          },
+          tx,
+        );
+
+        storedPhotos.push({
+          photoId: row.id,
+          filename: photo.filename,
+          key: photo.key,
+          url: photo.url,
+          size: photo.size,
+          mimetype: photo.mimetype,
+        });
+      }
+    });
+  } catch (error) {
+    logger.error(`[lost-pet] transaction failure petId=${petId}`, error);
+    const rolledBack = await cleanupUploadedPhotos(prepared.body.photos);
+
+    return {
+      ok: false,
+      status: 500,
+      error: "No se pudieron guardar la mascota y sus fotos",
+      rolledBack,
+    };
   }
 
   logger.log(
-    `[lost-pet] created petId=${created.pet.id} saved=${upload.body.photos.length} skipped=${upload.body.skipped.length}`,
+    `[lost-pet] created petId=${petId} saved=${storedPhotos.length} skipped=${prepared.body.skipped.length}`,
   );
 
-  return { ok: true, status: 201, body: { pet: created.pet, ...upload.body } };
+  return {
+    ok: true,
+    status: 201,
+    body: {
+      pet: createdPet!,
+      photos: storedPhotos,
+      skipped: prepared.body.skipped,
+      analysis: prepared.body.analysis,
+    },
+  };
 }

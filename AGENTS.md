@@ -160,13 +160,13 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
 - `src/server/functions/lostPetHandler.ts`: Azure Functions adapter for
   `POST /api/pets/lost`; parses `multipart/form-data`, authorizes the user with
   `authorizeUpload()` and delegates to `createLostPetWithPhotos()`, so it has the
-  same rollback behavior as Express.
+  same transaction behavior as Express.
 - `src/server/functions/petUpdate.ts`: registers the HTTP function
-  `updatePetAppearance` (`PATCH`, route `pets/{idPet}`,
-  `authLevel: "function"`), available at `/api/pets/{idPet}`.
+  `updatePetAppearance` (`PATCH`, route `pets/finishcreation/{idPet}`,
+  `authLevel: "function"`), available at `/api/pets/finishcreation/{idPet}`.
 - `src/server/functions/petUpdateHandler.ts`: Azure Functions adapter for
-  `PATCH /api/pets/{idPet}`; parses the JSON body, authorizes the user with
-  `authorizeUpload()` and delegates to `updatePetAppearance()`.
+  `PATCH /api/pets/finishcreation/{idPet}`; parses the JSON body, authorizes the
+  user with `authorizeUpload()` and delegates to `updatePetAppearance()`.
 - `src/server/functions/uploadHandler.ts`: Azure Functions adapter for the single
   upload (`file` field). Requires auth, provisions `request.user` through
   `authorizeUpload()` (same contract as `requireUserMiddleware`) and delegates to
@@ -180,8 +180,11 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   upload is analyzed or stored.
 - `src/server/express/uploads/imageUpload.ts`: shared upload validation
   (JPEG/PNG/GIF/WebP up to 15 MB, magic bytes), metadata stripping, Tigris
-  upload, and the `PhotoPetLost` insert. Used by both the standalone route and
-  the Azure Functions adapter.
+  upload, and the `PhotoPetLost` insert. `prepareImagesUpload()` does the
+  validation, analysis and Tigris upload without touching the database and
+  returns the photos ready to persist; `processImagesUpload()` reuses it and
+  inserts each photo. Used by both the standalone route and the Azure Functions
+  adapter.
 - `src/server/express/uploads/uploadRouter.ts`: Express router for
   `POST /api/upload/:idPet/single` and `POST /api/upload/:idPet/multiple`, using
   `multer` memory storage and the shared upload processors. The owner is
@@ -193,21 +196,30 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   `contact`, `color`, `race`, `status` and 1..`MAX_FILES_MULTIPLE` files in
   `files`). The owner is `request.user.id`, never a client-supplied id.
 - `src/server/express/pets/petRouter.ts`: Express router for
-  `PATCH /api/pets/:idPet` (`application/json`), which updates only `race` and
-  `color` of a pet owned by the token user (`400` invalid UUID/body, `403` not
-  the owner, `404` not found). Delegates to `updatePetAppearance()`.
-- `src/server/express/lostPets/createLostPetWithPhotos.ts`: orchestrates
-  `createPetLost` + `processImagesUpload` as one operation. If the upload fails,
-  `rollbackLostPet()` deletes the pet (photo rows cascade) and then its Tigris
-  objects; the response carries `rolledBack`. Shared by Express and Azure.
+  `PATCH /api/pets/finishcreation/:idPet` (`application/json`), which updates
+  `race` and `color` and marks `statusCreation` as `FINISH` on a pet owned by
+  the token user (`400` invalid UUID/body, `403` not the owner, `404` not
+  found). Delegates to `updatePetAppearance()`.
+- `src/server/express/lostPets/createLostPetWithPhotos.ts`: orchestrates the
+  combined creation as one operation: validates `pet`, calls
+  `prepareImagesUpload()` (analysis + Tigris upload, no DB writes), then opens a
+  single `db.transaction()` that inserts the `PetLost` row (with a pre-generated
+  UUID so the Tigris keys already use the real pet id) and every
+  `PhotoPetLost` row with its embedding. If the transaction fails it cleans up
+  the uploaded Tigris objects; the response carries `rolledBack` (`true` when
+  the transaction rolled back and storage was cleaned). Shared by Express and
+  Azure.
 - `src/server/express/services/petLost.ts`: `CreateLostPetSchema`,
-  `UpdatePetAppearanceSchema`, `normalizePetFields()`, `createPetLost()`, and
+  `UpdatePetAppearanceSchema`, `normalizePetFields()`,
+  `validateCreatePetLostInput()`, `insertPetLost()`, `createPetLost()`, and
   `updatePetAppearance()`, shared by the `createLostPet` mutation,
-  `POST /api/pets/lost`, and `PATCH /api/pets/:idPet`. Pet creation connects the
-  pet to the token user by id.
+  `POST /api/pets/lost`, and `PATCH /api/pets/finishcreation/:idPet`.
+  `insertPetLost()` accepts a `DbExecutor` (`db` or a transaction `tx`) and an
+  optional `petId`, so it can run inside the combined transaction.
 - `src/server/express/services`: shared `PhotoPetLost` persistence
-  (zod validation, optional pet-ownership check, Prisma insert). Used by the
-  upload endpoint and the `createPhotoLostPet` mutation.
+  (zod validation, optional pet-ownership check, `insertPhotoLostPet()` for a
+  `db`/`tx` executor, Prisma insert). Used by the upload endpoint, the
+  `createPhotoLostPet` mutation and the combined lost-pet transaction.
 - `src/server/express/services/analisys.ts`: CLIP/DINOv2 image analysis
   (`analizarFoto`, `analizarFotos`) for animal type, breed, color and
   embeddings. Detection labels stay in English (`razas.ts`) and the response is
@@ -279,12 +291,13 @@ object. Both transports share the same validation, upload, and persistence code.
 Combined lost-pet flow: `POST /api/pets/lost` (Express: `lostPetRouter`; Azure:
 `lostPetHandler`) -> rate limit (IP) -> Clerk auth (required) -> provision the
 local `user` -> multipart validation (1..`MAX_FILES_MULTIPLE` images) ->
-`createLostPetWithPhotos()` -> `createPetLost()` inserts the `PetLost` row for the
-token user -> `processImagesUpload()` uploads and persists the photos. If the
-upload fails, `rollbackLostPet()` deletes the pet (photo rows cascade) and its
-Tigris objects, and the response reports `rolledBack`. This avoids the orphaned
+`createLostPetWithPhotos()` -> validate the pet fields -> `prepareImagesUpload()`
+validates/analyzes/uploads the photos to Tigris without writing to the database
+-> one `db.transaction()` inserts the `PetLost` row for the token user and all
+`PhotoPetLost` rows with their embeddings. If the transaction fails it cleans up
+the uploaded Tigris objects and reports `rolledBack`. This avoids the orphaned
 pet you get when the client calls `createLostPet` and the upload endpoint
-separately.
+separately, and avoids any partial pet-without-photos state.
 
 ## Required conventions
 
@@ -329,19 +342,20 @@ separately.
   `src/server/express/uploads/imageMetadata.ts` before analyzing and storing so
   EXIF/XMP/GPS metadata never reaches the bucket. The routes are
   `POST /api/upload/:idPet/single`, `POST /api/upload/:idPet/multiple`,
-  `POST /api/pets/lost`, and `PATCH /api/pets/:idPet`; `idPet` must be a UUID
-  and the owner always comes from the token.
+  `POST /api/pets/lost`, and `PATCH /api/pets/finishcreation/:idPet`; `idPet`
+  must be a UUID and the owner always comes from the token.
 - The combined creation route (`POST /api/pets/lost`) must go through
   `createLostPetWithPhotos()` in
-  `src/server/express/lostPets/createLostPetWithPhotos.ts`: create the pet, then
-  upload the photos, and call `rollbackLostPet()` if the upload fails. Keep both
-  transports on that same function; do not reimplement the rollback in a router
-  or handler.
-- The appearance route (`PATCH /api/pets/:idPet`) must go through
-  `updatePetAppearance()` in `src/server/express/services/petLost.ts`. It only
-  writes `race` and `color`, requires at least one of them, verifies existence
-  (`404`) and ownership (`403`), and `""`/`null` clears a value. Keep both
-  transports on that same function.
+  `src/server/express/lostPets/createLostPetWithPhotos.ts`: the `PetLost` row and
+  every `PhotoPetLost` row must be inserted inside one `db.transaction()`, after
+  the analysis/Tigris upload and before any response. If the transaction fails,
+  delete the uploaded Tigris objects; do not reimplement this in a router or
+  handler.
+- The finish-creation route (`PATCH /api/pets/finishcreation/:idPet`) must go
+  through `updatePetAppearance()` in `src/server/express/services/petLost.ts`. It
+  writes `race` and `color`, marks `statusCreation` as `FINISH`, requires at
+  least one of `race`/`color`, verifies existence (`404`) and ownership (`403`),
+  and `""`/`null` clears a value. Keep both transports on that same function.
 - Persist `PetLost` through `src/server/express/services/petLost.ts` (used by the
   `createLostPet` mutation, the combined endpoint, and the appearance route); do
   not duplicate the zod schema or the `petLost.create`/`update` call.
@@ -425,17 +439,19 @@ separately.
 - Test the standalone upload route by mounting
   `src/server/express/uploads/uploadRouter.ts` on a real Express app and
   listening on an ephemeral port; close all connections after the test.
-- For `createLostPetWithPhotos`, mock `processImagesUpload` and `deleteImage` and
-  pass a `db` whose `PetLost`/`PhotoPetLost` collections are fakes; assert the
-  rollback path deletes the pet and its storage keys (see
-  `tests/lostPet.test.ts`). Test the Express route by mounting
+- For `createLostPetWithPhotos`, mock `prepareImagesUpload` and `deleteImage` and
+  pass a `db` whose `transaction(fn)` hands the callback a `tx` with fake
+  `PetLost`/`PhotoPetLost` collections (keep `db.orm` and `tx.orm` separate to
+  assert all inserts go through `tx`). Cover validation before upload, the
+  single-transaction inserts, and the failure path that deletes the uploaded
+  storage keys (see `tests/lostPet.test.ts`). Test the Express route by mounting
   `src/server/express/lostPets/lostPetRouter.ts` with a fake user middleware (see
   `tests/lostPetRouter.test.ts`) and the Azure handler by building a `FormData`
   request (see `tests/lostPetAzure.test.ts`).
-- For `PATCH /api/pets/:idPet`, test `updatePetAppearance()` with fake
-  `db.orm.public.PetLost` collections (updates, `null`/`""` clearing, 404, 403,
-  invalid body) and the router with a fake user middleware (see
-  `tests/petAppearance.test.ts` and `tests/petRouter.test.ts`).
+- For `PATCH /api/pets/finishcreation/:idPet`, test `updatePetAppearance()` with
+  fake `db.orm.public.PetLost` collections (updates, `statusCreation: "FINISH"`,
+  `null`/`""` clearing, 404, 403, invalid body) and the router with a fake user
+  middleware (see `tests/petAppearance.test.ts` and `tests/petRouter.test.ts`).
 - Run `pnpm test` before considering a change done.
 - The handler test sets a dummy `DATABASE_URL` before importing the handler so
   the Prisma context can be constructed without a real database.
@@ -502,10 +518,12 @@ delivery.
 - The upload endpoint persists a `PhotoPetLost` row after the Tigris upload. If
   the insert fails, it calls `deleteImage()`; if that cleanup also fails, the
   orphan object is only logged.
-- `POST /api/pets/lost` compensates instead of using a real transaction: the pet
-  is committed first and deleted on upload failure. If the rollback itself fails
-  (database or storage down), the response reports `rolledBack: false` and the
-  failure is logged; the orphaned pet/objects then need manual cleanup.
+- `POST /api/pets/lost` inserts `PetLost` and every `PhotoPetLost` row in one
+  database transaction, but the Tigris uploads happen before it (they cannot
+  join a DB transaction). If the DB transaction fails, the uploaded objects are
+  deleted; if that cleanup also fails, the response reports `rolledBack: false`
+  and the orphan objects are only logged, so they may need manual cleanup. No
+  orphaned pet/rows can remain.
 - The upload endpoint stores `key` and `url`; `embedding` remains unset until an
   embedding pipeline is added. Prisma 8 exposes the column as
   `Unsupported("vector(768)")`, so embeddings are written and compared only

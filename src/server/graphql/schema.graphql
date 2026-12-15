@@ -21,6 +21,8 @@ type PetLost {
     userId: String!
     user: User!
     statusCreation: PetLostCreationStatus!
+    latitude: Float!
+    longitude: Float!
 }
 
 type PhotoPetLost {
@@ -48,6 +50,8 @@ input CreateLostPetInput {
     color: String
     race: String
     status: PetStatus!
+    latitude: Float!
+    longitude: Float!
 }
 
 input CreatePhotoLostPetInput {

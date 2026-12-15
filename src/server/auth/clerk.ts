@@ -100,7 +100,7 @@ export async function verifyClerkToken(token: string): Promise<AuthUser> {
   try {
     const payload = await verifyToken(token, {
       secretKey,
-      clockSkewInMs: 20000,
+      clockSkewInMs: 30000,
       ...(authorizedParties() ? { authorizedParties: authorizedParties() } : {}),
     });
 

@@ -1,0 +1,218 @@
+[
+  {
+    "id": "dropColumn.pet_lost.ubication",
+    "label": "Drop column \"ubication\" from \"pet_lost\"",
+    "operationClass": "destructive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "ubication",
+        "table": "pet_lost"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"ubication\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "ubication"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"ubication\" on \"pet_lost\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "drop column \"ubication\"",
+        "sql": "ALTER TABLE \"public\".\"pet_lost\" DROP COLUMN \"ubication\""
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"ubication\" does not exist",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "ubication"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"ubication\" on \"pet_lost\""
+        }
+      }
+    ]
+  },
+  {
+    "id": "column.pet_lost.latitude",
+    "label": "Add column latitude to pet_lost",
+    "summary": "Adds column latitude to table pet_lost",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "pet_lost"
+      }
+    },
+    "operationClass": "additive",
+    "precheck": [
+      {
+        "description": "ensure column \"latitude\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "latitude"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"latitude\" on \"pet_lost\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"latitude\"",
+        "sql": "ALTER TABLE \"public\".\"pet_lost\" ADD COLUMN \"latitude\" float8 DEFAULT (0) NOT NULL"
+      },
+      {
+        "description": "drop temporary default from column \"latitude\"",
+        "sql": "ALTER TABLE \"public\".\"pet_lost\" ALTER COLUMN \"latitude\" DROP DEFAULT"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"latitude\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "latitude"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"latitude\" on \"pet_lost\""
+        }
+      },
+      {
+        "description": "verify column \"latitude\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "latitude",
+          "NO"
+        ]
+      },
+      {
+        "description": "verify column \"latitude\" has no default after temporary default removal",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"column_default\" IS NOT NULL)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "latitude"
+        ]
+      },
+      {
+        "description": "verify column \"latitude\" has type \"double precision\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "latitude",
+          "double precision"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "column.pet_lost.longitude",
+    "label": "Add column longitude to pet_lost",
+    "summary": "Adds column longitude to table pet_lost",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "table",
+        "name": "pet_lost"
+      }
+    },
+    "operationClass": "additive",
+    "precheck": [
+      {
+        "description": "ensure column \"longitude\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "longitude"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"longitude\" on \"pet_lost\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"longitude\"",
+        "sql": "ALTER TABLE \"public\".\"pet_lost\" ADD COLUMN \"longitude\" float8 DEFAULT (0) NOT NULL"
+      },
+      {
+        "description": "drop temporary default from column \"longitude\"",
+        "sql": "ALTER TABLE \"public\".\"pet_lost\" ALTER COLUMN \"longitude\" DROP DEFAULT"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"longitude\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "longitude"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"longitude\" on \"pet_lost\""
+        }
+      },
+      {
+        "description": "verify column \"longitude\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "longitude",
+          "NO"
+        ]
+      },
+      {
+        "description": "verify column \"longitude\" has no default after temporary default removal",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"column_default\" IS NOT NULL)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "longitude"
+        ]
+      },
+      {
+        "description": "verify column \"longitude\" has type \"double precision\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "longitude",
+          "double precision"
+        ]
+      }
+    ]
+  }
+]

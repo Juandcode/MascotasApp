@@ -42,6 +42,8 @@ model PetLost {
   userId    String         @map("user_id")
   user      User           @relation(fields: [userId], references: [id])
   statusCreation     PetLostCreationStatus      @default(PENDING_CREATION)
+  latitude  Float
+  longitude Float
 
   @@map("pet_lost")
 }

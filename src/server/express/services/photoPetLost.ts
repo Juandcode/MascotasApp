@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { PhotoPetLost, PhotoPetLostWithPet } from "../../db/models.ts";
-import { prisma, type Db } from "../../infrastructure/prisma.ts";
+import { prisma, type Db, type DbExecutor } from "../../infrastructure/prisma.ts";
 
 export const CreatePhotoLostPetSchema = z.object({
   key: z.string().min(1),
@@ -76,6 +76,44 @@ export async function createPhotoLostPet(
   });
 
   return { ok: true, photo };
+}
+
+export type InsertPhotoLostPetInput = {
+  key: string;
+  url: string;
+  petId: string;
+  embedding?: number[];
+};
+
+/**
+ * Inserta una fila `PhotoPetLost` y, si se pasa, su embedding. Usa el ejecutor
+ * recibido (`db` o un `tx` de `db.transaction`), de modo que puede formar parte
+ * de una transacción junto con la creación de la mascota.
+ */
+export async function insertPhotoLostPet(
+  input: InsertPhotoLostPetInput,
+  executor: DbExecutor,
+): Promise<{ id: string }> {
+  const created = await executor.orm.public.PhotoPetLost.create({
+    key: input.key,
+    url: input.url,
+    petId: input.petId,
+  });
+
+  if (input.embedding) {
+    const vector = toVectorLiteral(input.embedding);
+    await executor.execute(
+      executor.raw.sql`
+        UPDATE "photopet_lost"
+        SET "embedding" = ${vector}::vector
+        WHERE "id" = ${created.id}
+      `
+        .affectedCount()
+        .build(),
+    );
+  }
+
+  return created;
 }
 
 /**

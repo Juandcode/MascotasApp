@@ -19,6 +19,8 @@ export type CreateLostPetInput = {
   color?: InputMaybe<Scalars['String']['input']>;
   contact?: InputMaybe<Scalars['String']['input']>;
   description: Scalars['String']['input'];
+  latitude: Scalars['Float']['input'];
+  longitude: Scalars['Float']['input'];
   name: Scalars['String']['input'];
   race?: InputMaybe<Scalars['String']['input']>;
   status: PetStatus;
@@ -54,6 +56,8 @@ export type PetLost = {
   createdAt: Scalars['DateTime']['output'];
   description: Scalars['String']['output'];
   id: Scalars['ID']['output'];
+  latitude: Scalars['Float']['output'];
+  longitude: Scalars['Float']['output'];
   name: Scalars['String']['output'];
   photos?: Maybe<Array<PhotoPetLost>>;
   race?: Maybe<Scalars['String']['output']>;
@@ -187,6 +191,7 @@ export type ResolversTypes = ResolversObject<{
   CreateLostPetInput: CreateLostPetInput;
   CreatePhotoLostPetInput: CreatePhotoLostPetInput;
   DateTime: ResolverTypeWrapper<Scalars['DateTime']['output']>;
+  Float: ResolverTypeWrapper<Scalars['Float']['output']>;
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   PetLost: ResolverTypeWrapper<PetLostModel>;
@@ -204,6 +209,7 @@ export type ResolversParentTypes = ResolversObject<{
   CreateLostPetInput: CreateLostPetInput;
   CreatePhotoLostPetInput: CreatePhotoLostPetInput;
   DateTime: Scalars['DateTime']['output'];
+  Float: Scalars['Float']['output'];
   ID: Scalars['ID']['output'];
   Mutation: Record<PropertyKey, never>;
   PetLost: PetLostModel;
@@ -229,6 +235,8 @@ export type PetLostResolvers<ContextType = MyContext, ParentType extends Resolve
   createdAt?: Resolver<ResolversTypes['DateTime'], ParentType, ContextType>;
   description?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
+  latitude?: Resolver<ResolversTypes['Float'], ParentType, ContextType>;
+  longitude?: Resolver<ResolversTypes['Float'], ParentType, ContextType>;
   name?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   photos?: Resolver<Maybe<Array<ResolversTypes['PhotoPetLost']>>, ParentType, ContextType>;
   race?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
