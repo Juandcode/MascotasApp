@@ -4,9 +4,10 @@ import { logger } from "../../../helpers/logger.ts";
 import { updatePetAppearance } from "../services/petLost.ts";
 
 /**
- * Actualiza la raza y el color de una mascota existente.
+ * Actualiza la raza y el color de una mascota existente y marca su creación
+ * como `FINISH`.
  *
- * Ruta: `PATCH /api/pets/:idPet` (`application/json`).
+ * Ruta: `PATCH /api/pets/finishcreation/:idPet` (`application/json`).
  * Cuerpo: `{ "race"?: string | null, "color"?: string | null }`; se exige al
  * menos uno de los dos. `null` o `""` limpia el valor.
  *

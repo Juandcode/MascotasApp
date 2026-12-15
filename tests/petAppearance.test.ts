@@ -40,16 +40,18 @@ describe("updatePetAppearance", () => {
     expect(callsTo(petLost, "select").map((call) => call.args)).toEqual([["userId"]]);
     expect(mockOf(petLost, "first")).toHaveBeenCalledWith({ id: PET_ID });
     expect(mockOf(petLost, "update").mock.calls[0]).toEqual([
-      { race: "Labrador retriever", color: "dorado" },
+      { color: "dorado", race: "Labrador retriever", statusCreation: "FINISH" },
     ]);
   });
 
-  it("solo escribe el campo enviado", async () => {
+  it("marca la creación como FINISH aunque solo se envíe un campo", async () => {
     const { petLost, db } = createDb();
 
     await updatePetAppearance(PET_ID, { color: "negro" }, owner, db as never);
 
-    expect(mockOf(petLost, "update").mock.calls[0]).toEqual([{ color: "negro" }]);
+    expect(mockOf(petLost, "update").mock.calls[0]).toEqual([
+      { color: "negro", race: undefined, statusCreation: "FINISH" },
+    ]);
   });
 
   it("limpia el valor con null o con cadena vacía", async () => {
@@ -58,7 +60,10 @@ describe("updatePetAppearance", () => {
     await updatePetAppearance(PET_ID, { race: null }, owner, db as never);
     await updatePetAppearance(PET_ID, { color: "   " }, owner, db as never);
 
-    expect(mockOf(petLost, "update").mock.calls).toEqual([[{ race: null }], [{ color: null }]]);
+    expect(mockOf(petLost, "update").mock.calls).toEqual([
+      [{ color: undefined, race: null, statusCreation: "FINISH" }],
+      [{ color: null, race: undefined, statusCreation: "FINISH" }],
+    ]);
   });
 
   it("recorta los espacios del texto", async () => {
@@ -66,7 +71,9 @@ describe("updatePetAppearance", () => {
 
     await updatePetAppearance(PET_ID, { race: "  Beagle  " }, owner, db as never);
 
-    expect(mockOf(petLost, "update").mock.calls[0]).toEqual([{ race: "Beagle" }]);
+    expect(mockOf(petLost, "update").mock.calls[0]).toEqual([
+      { color: undefined, race: "Beagle", statusCreation: "FINISH" },
+    ]);
   });
 
   it("responde 404 si la mascota no existe", async () => {

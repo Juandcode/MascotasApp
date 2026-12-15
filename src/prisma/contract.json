@@ -61,6 +61,20 @@
                   "kind": "scalar"
                 }
               },
+              "latitude": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/float8@1",
+                  "kind": "scalar"
+                }
+              },
+              "longitude": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/float8@1",
+                  "kind": "scalar"
+                }
+              },
               "name": {
                 "nullable": false,
                 "type": {
@@ -152,6 +166,12 @@
                 },
                 "id": {
                   "column": "id"
+                },
+                "latitude": {
+                  "column": "latitude"
+                },
+                "longitude": {
+                  "column": "longitude"
                 },
                 "name": {
                   "column": "name"
@@ -369,6 +389,16 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "latitude": {
+                  "codecId": "pg/float8@1",
+                  "dataType": "pg/float8",
+                  "nullable": false
+                },
+                "longitude": {
+                  "codecId": "pg/float8@1",
+                  "dataType": "pg/float8",
+                  "nullable": false
+                },
                 "name": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -570,7 +600,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "8b7c1311a0d001d7c097bf1defa24557c9ee58a1cd9525ac5591d176917cfedf"
+    "storageHash": "c0664df93e830cb27a4f4a5defe302ed4f12a51aa0194cc7838c554eb6a89a75"
   },
   "execution": {
     "executionHash": "ce1864a751a7323db01c51a1a13528d9738b7233b5aa4b10311a7b1bed103c86",

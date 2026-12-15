@@ -41,3 +41,9 @@ export const prisma: PostgresClient<Contract> = postgres({
 });
 
 export type Db = typeof prisma;
+
+/**
+ * Miembros que necesitan las funciones que escriben en base de datos: sirve
+ * tanto el cliente completo (`db`) como el `tx` que entrega `db.transaction`.
+ */
+export type DbExecutor = Pick<Db, "orm" | "raw" | "execute" | "query">;

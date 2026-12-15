@@ -61,7 +61,10 @@ vi.mock("../src/server/express/services/analisys.ts", () => ({
   UMBRAL_MISMO_ANIMAL: 0.5,
 }));
 
-import { MAX_FILE_SIZE_BYTES } from "../src/server/express/uploads/imageUpload.ts";
+import {
+  MAX_FILE_SIZE_BYTES,
+  prepareImagesUpload,
+} from "../src/server/express/uploads/imageUpload.ts";
 import { uploadHandler } from "../src/server/functions/uploadHandler.ts";
 import { uploadMultipleHandler } from "../src/server/functions/uploadMultipleHandler.ts";
 import { uploadRouter } from "../src/server/express/uploads/uploadRouter.ts";
@@ -264,9 +267,7 @@ describe("upload handler", () => {
 
     await uploadHandler(uploadRequest(file) as never, context);
 
-    expect(createPhotoLostPet).toHaveBeenCalledWith(
-      expect.objectContaining({ idUser: USER_ID }),
-    );
+    expect(createPhotoLostPet).toHaveBeenCalledWith(expect.objectContaining({ idUser: USER_ID }));
   });
 
   it("sube una imagen válida a Tigris y devuelve sus metadatos", async () => {
@@ -328,13 +329,38 @@ describe("upload handler", () => {
       { params: { idPet: PET_ID } },
     );
 
-    const response = (await uploadMultipleHandler(
-      request as never,
-      context,
-    )) as HttpResponseInit;
+    const response = (await uploadMultipleHandler(request as never, context)) as HttpResponseInit;
 
     expect(response.status).toBe(201);
     expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it("prepara y sube fotos sin tocar la base de datos ni comparar con fotos previas", async () => {
+    const result = await prepareImagesUpload({
+      files: [
+        { buffer: PNG_BYTES, mimetype: "image/png" },
+        { buffer: PNG_BYTES, mimetype: "image/png" },
+      ],
+      idUser: USER_ID,
+      idPet: PET_ID,
+      checkExistingPhotos: false,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.body.photos).toHaveLength(2);
+      expect(result.body.photos[0]).toMatchObject({
+        index: 0,
+        mimetype: "image/png",
+        embedding: Array.from({ length: 768 }, () => 0.1),
+      });
+      expect(result.body.photos[0].key).toMatch(
+        new RegExp(`^uploads/${USER_ID}/${PET_ID}/\\d{4}-\\d{2}-\\d{2}_[0-9a-f-]{36}\\.png$`),
+      );
+    }
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(createPhotoLostPet).not.toHaveBeenCalled();
+    expect(maxSimilarityWithPetPhotos).not.toHaveBeenCalled();
   });
 
   it("elimina el EXIF antes de subir la imagen", async () => {

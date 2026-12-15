@@ -78,10 +78,10 @@ backendmascotas/
 │   │   │   │   ├── photoPetLost.ts  # Shared photo persistence + ownership check
 │   │   │   │   └── userAccount.ts   # Clerk profile -> local User (delegates to repository)
 │   │   │   ├── lostPets/
-│   │   │   │   ├── createLostPetWithPhotos.ts # Pet + photos with rollback
-│   │   │   │   └── lostPetRouter.ts # POST /api/pets/lost (pet + photos, atomic-ish)
+│   │   │   │   ├── createLostPetWithPhotos.ts # Pet + photos in one transaction
+│   │   │   │   └── lostPetRouter.ts # POST /api/pets/lost (pet + photos, atomic)
 │   │   │   ├── pets/
-│   │   │   │   └── petRouter.ts     # PATCH /api/pets/:idPet (race + color)
+│   │   │   │   └── petRouter.ts     # PATCH /api/pets/finishcreation/:idPet
 │   │   │   └── uploads/
 │   │   │       ├── imageMetadata.ts # sharp re-encode: strips EXIF/XMP/GPS
 │   │   │       ├── imageUpload.ts   # Validation, Tigris upload, PhotoPetLost insert
@@ -95,7 +95,7 @@ backendmascotas/
 │   │       ├── lostPet.ts       # HTTP function definition "createLostPet"
 │   │       ├── lostPetHandler.ts # Azure HTTP adapter for POST /api/pets/lost
 │   │       ├── petUpdate.ts     # HTTP function definition "updatePetAppearance"
-│   │       ├── petUpdateHandler.ts # Azure HTTP adapter for PATCH /api/pets/{idPet}
+│   │       ├── petUpdateHandler.ts # Azure HTTP adapter for PATCH /api/pets/finishcreation/{idPet}
 │   │       ├── uploadHandler.ts # Azure HTTP adapter for the single upload
 │   │       ├── uploadMultipleHandler.ts # Azure HTTP adapter for several photos
 │   │       └── upload.ts        # HTTP function definitions "upload"/"uploadMultiple"
@@ -122,7 +122,7 @@ backendmascotas/
 │   ├── lostPetRouter.test.ts    # POST /api/pets/lost route
 │   ├── lostPetAzure.test.ts     # Azure adapter for POST /api/pets/lost
 │   ├── petAppearance.test.ts    # PATCH race/color: ownership, 404/403, validation
-│   ├── petRouter.test.ts        # PATCH /api/pets/:idPet route
+│   ├── petRouter.test.ts        # PATCH /api/pets/finishcreation/:idPet route
 │   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
@@ -283,18 +283,24 @@ enum PetStatus {
   FOUND
 }
 
+enum PetLostCreationStatus {
+  PENDING_CREATION
+  FINISH
+}
+
 model PetLost {
-  id          String         @id @default(uuid())
-  name        String
-  description String
-  contact     String?
-  color       String?
-  race        String?
-  state       PetStatus      @default(LOST)
-  createdAt   DateTime       @default(now()) @map("created_at")
-  photos      PhotoPetLost[]
-  userId      String         @map("user_id")
-  user        User           @relation(fields: [userId], references: [id])
+  id             String                 @id @default(uuid())
+  name           String
+  description    String
+  contact        String?
+  color          String?
+  race           String?
+  state          PetStatus              @default(LOST)
+  createdAt      DateTime               @default(now()) @map("created_at")
+  photos         PhotoPetLost[]
+  userId         String                 @map("user_id")
+  user           User                   @relation(fields: [userId], references: [id])
+  statusCreation PetLostCreationStatus  @default(PENDING_CREATION)
 
   @@map("pet_lost")
 }
@@ -502,7 +508,8 @@ Authorization: Bearer <clerk-session-token>
   `POST /api/upload/:idPet/single` and `/multiple` also require a valid token;
   the routes provision the local `user` and take the owner from it.
   `POST /api/pets/lost` (pet + photos in one request) and
-  `PATCH /api/pets/:idPet` (breed + color) also require a valid token.
+  `PATCH /api/pets/finishcreation/:idPet` (breed + color, marks `FINISH`) also
+  require a valid token.
 - `/graphql` (both `GET` and `POST`) tolerates a malformed, expired, or invalid
   token: the request continues as anonymous and each resolver decides through
   `requireAuth`. That way a stale token saved by the client cannot block public
@@ -641,9 +648,11 @@ non-image or spoofed content, or a file over 15 MB. Storage failures return
 
 Calling the `createLostPet` mutation and then the upload endpoint means two
 independent requests: if the upload fails, the pet stays in the database without
-photos. Use `POST /api/pets/lost` instead. It creates the pet and uploads its
-photos as one operation and, when the upload fails, it deletes the pet (and any
-photo that had already been stored) before responding.
+photos. Use `POST /api/pets/lost` instead. It validates the pet, analyzes and
+uploads the photos to Tigris, and then inserts the `PetLost` row and every
+`PhotoPetLost` row (with its embedding) in a **single database transaction**: no
+pet-without-photos state can be committed. If the transaction fails, the
+uploaded objects are removed from Tigris.
 
 `POST /api/pets/lost` (`multipart/form-data`; `authLevel: "function"` in Azure):
 
@@ -661,11 +670,15 @@ photo that had already been stored) before responding.
   `src/server/express/services/razasEs.ts` maps them for the response. Add any
   new breed to both files; `nombreRazaEs()` falls back to the original label
   when a mapping is missing.
-- If the upload fails, the pet is deleted and the response keeps the upload
-  status (`422` when no photo looks like the pet, `500` on storage errors) plus
-  `rolledBack: true`. If the rollback itself fails, it returns `rolledBack:
-false` and logs the failure for manual cleanup. Invalid input returns `400`
-  with `validationErrors`.
+- If the analysis or the Tigris upload fails (before any database write), the
+  response keeps the upload status (`422` when no photo looks like the pet, `500`
+  on storage errors) and nothing is persisted. If the database transaction fails,
+  the pet and photo rows are rolled back, the uploaded objects are deleted, and
+  the response returns `500` with `rolledBack: true`. If that cleanup also fails,
+  it returns `rolledBack: false` and logs the failure for manual cleanup. Invalid
+  input returns `400` with `validationErrors`.
+- The pet is created with `statusCreation = PENDING_CREATION` (schema default)
+  until `PATCH /api/pets/finishcreation/:idPet` marks it `FINISH`.
 
 Standalone server:
 
@@ -695,24 +708,26 @@ The orchestration lives in
 `src/server/express/lostPets/createLostPetWithPhotos.ts` and is shared by Express
 (`lostPetRouter.ts`) and Azure Functions (`lostPetHandler.ts`).
 
-### Update a pet's breed and color
+### Finish creation: update breed and color
 
-`PATCH /api/pets/:idPet` (`application/json`; `authLevel: "function"` in Azure)
-updates only `race` and `color` of a pet that belongs to the token user:
+`PATCH /api/pets/finishcreation/:idPet` (`application/json`;
+`authLevel: "function"` in Azure) updates `race` and `color` and marks
+`statusCreation` as `FINISH` on a pet that belongs to the token user:
 
 - `idPet` must be a valid UUID.
 - Body: `{ "race"?: string | null, "color"?: string | null }`; at least one of
   the two is required. `null` or `""` clears the stored value.
 - `404` if the pet does not exist, `403` if it belongs to another user, `400`
   for an invalid UUID/body, `401` without a valid token.
-- On success it returns `200` with `{ pet }` (the updated row). The logic lives
-  in `src/server/express/services/petLost.ts#updatePetAppearance` and is shared
-  by Express and Azure Functions.
+- On success it returns `200` with `{ pet }` (the updated row, including
+  `statusCreation: "FINISH"`). The logic lives in
+  `src/server/express/services/petLost.ts#updatePetAppearance` and is shared by
+  Express and Azure Functions.
 
 Standalone server:
 
 ```bash
-curl -X PATCH "http://localhost:5000/api/pets/<pet-uuid>" \
+curl -X PATCH "http://localhost:5000/api/pets/finishcreation/<pet-uuid>" \
   -H "Authorization: Bearer <clerk-token>" \
   -H "Content-Type: application/json" \
   -d '{"race":"Labrador retriever","color":"dorado / crema"}'
@@ -721,7 +736,7 @@ curl -X PATCH "http://localhost:5000/api/pets/<pet-uuid>" \
 Azure Functions:
 
 ```bash
-curl -X PATCH "http://localhost:7071/api/pets/<pet-uuid>?code=<function-key>" \
+curl -X PATCH "http://localhost:7071/api/pets/finishcreation/<pet-uuid>?code=<function-key>" \
   -H "Authorization: Bearer <clerk-token>" \
   -H "Content-Type: application/json" \
   -d '{"race":"Labrador retriever","color":"dorado / crema"}'
@@ -734,7 +749,8 @@ Response:
   "pet": {
     "id": "1b7c2d34-5e6f-4a8b-9c0d-1e2f3a4b5c6d",
     "race": "Labrador retriever",
-    "color": "dorado / crema"
+    "color": "dorado / crema",
+    "statusCreation": "FINISH"
   }
 }
 ```
@@ -761,18 +777,19 @@ The HTTP function `graphql` is exposed at `POST/GET /api/graphql` with
 `authLevel: "function"`. Locally, the Functions host serves it at
 `http://localhost:7071/api/graphql`. The upload functions are exposed at
 `POST /api/upload/{idPet}/single` and `POST /api/upload/{idPet}/multiple`, the
-combined creation function at `POST /api/pets/lost`, and the appearance update
-at `PATCH /api/pets/{idPet}` (all with `authLevel: "function"`). The build also
-copies `src/server/graphql/schema.graphql` to
+combined creation function at `POST /api/pets/lost`, and the finish-creation
+update at `PATCH /api/pets/finishcreation/{idPet}` (all with
+`authLevel: "function"`). The build also copies
+`src/server/graphql/schema.graphql` to
 `dist/src/server/graphql/schema.graphql`, which is where the handler reads it
 from.
 
 The standalone server exposes GraphQL on any path (including `/graphql`), the
 upload routes `POST /api/upload/:idPet/single` and `/multiple`,
-`POST /api/pets/lost` (pet + photos with rollback), and
-`PATCH /api/pets/:idPet` (breed + color). It also exposes `GET /health`
-for readiness checks. `main.ts` only bootstraps the process; `src/server/app.ts`
-composes Express, Apollo, middleware, and routes.
+`POST /api/pets/lost` (pet + photos in one transaction), and
+`PATCH /api/pets/finishcreation/:idPet` (breed + color + `FINISH`). It also
+exposes `GET /health` for readiness checks. `main.ts` only bootstraps the
+process; `src/server/app.ts` composes Express, Apollo, middleware, and routes.
 
 ### Logs and Application Insights
 
@@ -814,8 +831,11 @@ standalone Express route with a mocked `@tigrisdata/storage` client, and
 `azure-function.test.ts` sends a real GraphQL request through the Functions
 handler. `prismaRepository.test.ts` covers the concurrent email creation path
 with an error shaped like Prisma 8's `SqlQueryError` (`sqlState: '23505'`), and
-`petAppearance.test.ts`/`petRouter.test.ts` cover `PATCH /api/pets/:idPet`
-(partial update, `null`/`""` clearing, 404/403, invalid body).
+`petAppearance.test.ts`/`petRouter.test.ts` cover
+`PATCH /api/pets/finishcreation/:idPet` (`statusCreation: "FINISH"`, `null`/`""`
+clearing, 404/403, invalid body). `lostPet.test.ts` verifies that `PetLost` and
+its `PhotoPetLost` rows are inserted in one transaction and that a failed
+transaction cleans up the uploaded Tigris objects.
 
 ## Deploying to Azure Functions
 
@@ -867,10 +887,12 @@ with an error shaped like Prisma 8's `SqlQueryError` (`sqlState: '23505'`), and
 - The upload endpoint persists a `PhotoPetLost` row after the Tigris upload. If
   the database insert fails, it deletes the object from Tigris; if that cleanup
   also fails, the orphan object is logged but not retried automatically.
-- `POST /api/pets/lost` compensates instead of using a distributed transaction:
-  it creates the pet first and deletes it if the upload fails. If that rollback
-  fails (database or Tigris down), the response returns `rolledBack: false` and
-  the orphaned pet/objects are only logged, so they may need manual cleanup.
+- `POST /api/pets/lost` inserts the pet and every `PhotoPetLost` row in one
+  database transaction, but the Tigris uploads happen before it (object storage
+  cannot join a database transaction). If the DB transaction fails, the uploaded
+  objects are deleted; if that cleanup also fails, the response returns
+  `rolledBack: false` and the orphan objects are only logged, so they may need
+  manual cleanup.
 - The upload endpoint stores `key` and `url`; the internal `embedding`
   (vector) column remains unset until an embedding pipeline is added.
 - `azure-functions-core-tools` downloads the Core Tools binary on its first

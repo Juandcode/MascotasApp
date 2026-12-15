@@ -5,10 +5,10 @@ import { logger } from "../../helpers/logger.ts";
 import { authorizeUpload, createRejecter } from "./uploadHandler.ts";
 
 /**
- * Actualiza la raza y el color de una mascota. Misma lógica que
- * `PATCH /api/pets/:idPet` en Express.
+ * Actualiza la raza y el color de una mascota y la marca como `FINISH`. Misma
+ * lógica que `PATCH /api/pets/finishcreation/:idPet` en Express.
  *
- * Ruta: `PATCH /api/pets/{idPet}`, `application/json`.
+ * Ruta: `PATCH /api/pets/finishcreation/{idPet}`, `application/json`.
  */
 export const petUpdateHandler: HttpHandler = async (request, context) => {
   const startedAt = Date.now();

@@ -258,7 +258,7 @@ export type MultipleImageUploadInput = {
   idPet: string;
 };
 
-type StoredPhoto = UploadedImageMetadata & { photoId: string };
+export type StoredPhoto = UploadedImageMetadata & { photoId: string };
 type SkippedPhoto = { index: number; reason: string; similarity?: number };
 
 // Resumen del análisis conjunto de todas las fotos
@@ -282,66 +282,37 @@ export type MultipleImageUploadResult =
     }
   | ErrorResult;
 
-// Guarda UNA foto (storage + base de datos). Si falla la base de datos, borra el archivo subido.
-async function storePhoto(params: {
-  buffer: Buffer;
-  mimetype: string;
-  extension: string;
-  idUser: string;
-  idPet: string;
+/** Foto ya analizada y subida a Tigris, pendiente de persistir en base de datos. */
+export type PreparedPhoto = UploadedImageMetadata & {
+  index: number;
   embedding: number[];
-}): Promise<{ ok: true; photo: StoredPhoto } | { ok: false; reason: string }> {
-  const filename = `${formatUploadDate(new Date())}_${randomUUID()}${params.extension}`;
-  const key = `uploads/${params.idUser}/${params.idPet}/${filename}`;
-  let uploaded: UploadedImage | undefined;
+};
 
-  try {
-    uploaded = await attempt(
-      () => uploadImage(key, params.buffer, params.mimetype),
-      (cause) => Errors.internal("No se pudo guardar el archivo", cause),
-    );
-
-    const persisted = await attempt(
-      () =>
-        createPhotoLostPet({
-          key: uploaded!.key,
-          url: uploaded!.url,
-          petId: params.idPet,
-          idUser: params.idUser,
-          embedding: params.embedding,
-        }),
-      (cause) => Errors.internal("No se pudo guardar el archivo", cause),
-    );
-
-    if (!persisted.ok) {
-      throw new AppError(persisted.status, persisted.error);
+export type PrepareImagesUploadResult =
+  | {
+      ok: true;
+      status: 201;
+      body: {
+        photos: PreparedPhoto[];
+        skipped: SkippedPhoto[];
+        analysis: AnalysisSummary;
+      };
     }
+  | ErrorResult;
 
-    return {
-      ok: true,
-      photo: {
-        photoId: persisted.photo.id,
-        filename,
-        key: uploaded.key,
-        url: uploaded.url,
-        size: uploaded.size,
-        mimetype: uploaded.mimetype,
-      },
-    };
-  } catch (error) {
-    if (uploaded) {
-      await removeUploadedImage(uploaded.key);
-    }
-    logger.error(`[upload] photo failure key=${key}`, error);
-    return { ok: false, reason: "No se pudo guardar el archivo" };
-  }
-}
+export type PrepareImagesUploadInput = MultipleImageUploadInput & {
+  /** Compara con las fotos que la mascota ya tiene guardadas (por defecto `true`). */
+  checkExistingPhotos?: boolean;
+};
 
-export async function processImagesUpload(
-  input: MultipleImageUploadInput,
-): Promise<MultipleImageUploadResult> {
-  const startedAt = Date.now();
-
+/**
+ * Valida, limpia metadatos, analiza y sube a Tigris las fotos aceptadas sin
+ * tocar la base de datos. Devuelve las fotos listas para persistir; `skipped`
+ * incluye las descartadas por el análisis o porque falló su subida.
+ */
+export async function prepareImagesUpload(
+  input: PrepareImagesUploadInput,
+): Promise<PrepareImagesUploadResult> {
   if (input.files.length === 0) {
     return { ok: false, status: 400, error: "No se recibió ninguna imagen" };
   }
@@ -377,6 +348,8 @@ export async function processImagesUpload(
     });
   }
 
+  const uploadedPhotos: PreparedPhoto[] = [];
+
   try {
     // 2. Análisis conjunto: tipo, raza y color combinados + un embedding por foto
     const analysis = await attempt(
@@ -402,17 +375,16 @@ export async function processImagesUpload(
       similarity: d.similitud,
     }));
 
-    /*let msg = "";
-    for (const skipped1 of skipped) {
-      msg += `La imagen de la posicion ${skipped1.index + 1} no parece del mismo animal.`;
-    }
-
-    if (analysis.fotosDescartadas.length > 0) throw Errors.internal(msg);*/
-
-    // 3. Comparar con las fotos que la mascota YA tiene guardadas (si tiene)
+    // 3. Comparar con las fotos que la mascota YA tiene guardadas (si corresponde)
     const aceptadas: { foto: (typeof validas)[number]; embedding: number[] }[] = [];
     for (const item of analysis.embeddings ?? []) {
       const foto = validas[item.indice];
+
+      if (input.checkExistingPhotos === false) {
+        aceptadas.push({ foto, embedding: item.embedding });
+        continue;
+      }
+
       const similarity = await attempt(
         () => maxSimilarityWithPetPhotos(input.idPet, item.embedding),
         (cause) => Errors.internal("No se pudo verificar la mascota", cause),
@@ -432,40 +404,43 @@ export async function processImagesUpload(
       throw Errors.unprocessable("Ninguna de las fotos parece ser de esta mascota");
     }
 
-    // 4. Guardar cada foto aceptada (storage + base de datos), una por una
-    const photos: StoredPhoto[] = [];
+    // 4. Subir cada foto aceptada a Tigris (sin tocar la base de datos todavía)
     for (const { foto, embedding } of aceptadas) {
-      const stored = await storePhoto({
-        buffer: foto.buffer,
-        mimetype: foto.mimetype,
-        extension: foto.extension,
-        idUser: input.idUser,
-        idPet: input.idPet,
-        embedding,
-      });
+      const filename = `${formatUploadDate(new Date())}_${randomUUID()}${foto.extension}`;
+      const key = `uploads/${input.idUser}/${input.idPet}/${filename}`;
 
-      if (stored.ok) {
-        photos.push(stored.photo);
-      } else {
-        skipped.push({ index: foto.index, reason: stored.reason });
+      try {
+        const uploaded = await attempt(
+          () => uploadImage(key, foto.buffer, foto.mimetype),
+          (cause) => Errors.internal("No se pudo guardar el archivo", cause),
+        );
+
+        uploadedPhotos.push({
+          index: foto.index,
+          filename,
+          key: uploaded.key,
+          url: uploaded.url,
+          size: uploaded.size,
+          mimetype: uploaded.mimetype,
+          embedding,
+        });
+      } catch (error) {
+        logger.error(`[upload] photo failure key=${key}`, error);
+        skipped.push({ index: foto.index, reason: "No se pudo guardar el archivo" });
       }
     }
 
-    if (photos.length === 0) {
+    if (uploadedPhotos.length === 0) {
       throw Errors.internal("No se pudo guardar ninguna imagen");
     }
 
     skipped.sort((a, b) => a.index - b.index);
 
-    logger.log(
-      `[upload] multiple success saved=${photos.length} skipped=${skipped.length} durationMs=${Date.now() - startedAt}`,
-    );
-
     return {
       ok: true,
       status: 201,
       body: {
-        photos,
+        photos: uploadedPhotos,
         skipped,
         analysis: {
           tipo: analysis.tipo,
@@ -480,9 +455,83 @@ export async function processImagesUpload(
       },
     };
   } catch (error) {
-    logger.error(`[upload] multiple failure durationMs=${Date.now() - startedAt}`, error);
+    // Si algo falla después de subir alguna foto, no dejar objetos huérfanos.
+    for (const photo of uploadedPhotos) {
+      await removeUploadedImage(photo.key);
+    }
+    logger.error("[upload] prepare failure", error);
     return toErrorResult(error, "No se pudieron guardar las imágenes");
   }
+}
+
+export async function processImagesUpload(
+  input: MultipleImageUploadInput,
+): Promise<MultipleImageUploadResult> {
+  const startedAt = Date.now();
+  const prepared = await prepareImagesUpload(input);
+
+  if (!prepared.ok) {
+    return prepared;
+  }
+
+  const skipped: SkippedPhoto[] = [...prepared.body.skipped];
+  const photos: StoredPhoto[] = [];
+
+  // Guarda cada foto preparada en la base de datos; si falla una, borra su
+  // objeto de Tigris y la omite, igual que antes.
+  for (const photo of prepared.body.photos) {
+    try {
+      const persisted = await attempt(
+        () =>
+          createPhotoLostPet({
+            key: photo.key,
+            url: photo.url,
+            petId: input.idPet,
+            idUser: input.idUser,
+            embedding: photo.embedding,
+          }),
+        (cause) => Errors.internal("No se pudo guardar el archivo", cause),
+      );
+
+      if (!persisted.ok) {
+        throw new AppError(persisted.status, persisted.error);
+      }
+
+      photos.push({
+        photoId: persisted.photo.id,
+        filename: photo.filename,
+        key: photo.key,
+        url: photo.url,
+        size: photo.size,
+        mimetype: photo.mimetype,
+      });
+    } catch (error) {
+      await removeUploadedImage(photo.key);
+      logger.error(`[upload] photo failure key=${photo.key}`, error);
+      skipped.push({ index: photo.index, reason: "No se pudo guardar el archivo" });
+    }
+  }
+
+  if (photos.length === 0) {
+    logger.error(`[upload] multiple failure durationMs=${Date.now() - startedAt}`);
+    return { ok: false, status: 500, error: "No se pudo guardar ninguna imagen" };
+  }
+
+  skipped.sort((a, b) => a.index - b.index);
+
+  logger.log(
+    `[upload] multiple success saved=${photos.length} skipped=${skipped.length} durationMs=${Date.now() - startedAt}`,
+  );
+
+  return {
+    ok: true,
+    status: 201,
+    body: {
+      photos,
+      skipped,
+      analysis: prepared.body.analysis,
+    },
+  };
 }
 
 // =====================================================================
