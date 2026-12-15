@@ -24,6 +24,11 @@ enum PetStatus {
   FOUND
 }
 
+enum PetLostCreationStatus {
+  PENDING_CREATION
+  FINISH
+}
+
 model PetLost {
   id        String         @id @default(uuid())
   name      String
@@ -36,6 +41,7 @@ model PetLost {
   photos    PhotoPetLost[]
   userId    String         @map("user_id")
   user      User           @relation(fields: [userId], references: [id])
+  statusCreation     PetLostCreationStatus      @default(PENDING_CREATION)
 
   @@map("pet_lost")
 }

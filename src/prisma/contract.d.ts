@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'47f390d61a058c4cfd95ca00232893ba9623ac778c5402367a4efd11c745239c'>;
+  StorageHashBase<'8b7c1311a0d001d7c097bf1defa24557c9ee58a1cd9525ac5591d176917cfedf'>;
 export type ExecutionHash =
   ExecutionHashBase<'ce1864a751a7323db01c51a1a13528d9738b7233b5aa4b10311a7b1bed103c86'>;
 export type ProfileHash =
@@ -275,6 +275,10 @@ type FieldTypeOverrides = {
     readonly models: {
       readonly PetLost: {
         readonly state: { readonly output: 'LOST' | 'FOUND'; readonly input: 'LOST' | 'FOUND' };
+        readonly statusCreation: {
+          readonly output: 'PENDING_CREATION' | 'FINISH';
+          readonly input: 'PENDING_CREATION' | 'FINISH';
+        };
       };
     };
   };
@@ -299,6 +303,10 @@ type ColumnTypeOverrides = {
   readonly public: {
     readonly pet_lost: {
       readonly state: { readonly output: 'LOST' | 'FOUND'; readonly input: 'LOST' | 'FOUND' };
+      readonly statusCreation: {
+        readonly output: 'PENDING_CREATION' | 'FINISH';
+        readonly input: 'PENDING_CREATION' | 'FINISH';
+      };
     };
   };
 };
@@ -327,6 +335,7 @@ export namespace Models {
     name: FieldOutputTypes['public']['PetLost']['name'];
     race: FieldOutputTypes['public']['PetLost']['race'];
     state: FieldOutputTypes['public']['PetLost']['state'];
+    statusCreation: FieldOutputTypes['public']['PetLost']['statusCreation'];
     userId: FieldOutputTypes['public']['PetLost']['userId'];
     photos: public_PhotoPetLost[];
     user: public_User;
@@ -431,6 +440,17 @@ type ContractBase = Omit<
                     readonly value: DefaultLiteralValue<'pg/enum@1', 'LOST'>;
                   };
                   readonly typeParams: { readonly typeName: 'PetStatus' };
+                  readonly many: false;
+                };
+                readonly statusCreation: {
+                  readonly dataType: 'pg/enum';
+                  readonly codecId: 'pg/enum@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/enum@1', 'PENDING_CREATION'>;
+                  };
+                  readonly typeParams: { readonly typeName: 'PetLostCreationStatus' };
                   readonly many: false;
                 };
                 readonly user_id: {
@@ -550,6 +570,10 @@ type ContractBase = Omit<
             };
           };
           readonly valueSet: {
+            readonly PetLostCreationStatus: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['PENDING_CREATION', 'FINISH'];
+            };
             readonly PetStatus: {
               readonly kind: 'valueSet';
               readonly values: readonly ['LOST', 'FOUND'];
@@ -618,6 +642,14 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly typeName: 'PetStatus' };
                 };
               };
+              readonly statusCreation: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/enum@1';
+                  readonly typeParams: { readonly typeName: 'PetLostCreationStatus' };
+                };
+              };
               readonly userId: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -657,6 +689,7 @@ type ContractBase = Omit<
                 readonly name: { readonly column: 'name' };
                 readonly race: { readonly column: 'race' };
                 readonly state: { readonly column: 'state' };
+                readonly statusCreation: { readonly column: 'statusCreation' };
                 readonly userId: { readonly column: 'user_id' };
               };
             };

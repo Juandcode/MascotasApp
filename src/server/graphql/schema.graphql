@@ -20,6 +20,7 @@ type PetLost {
     photos: [PhotoPetLost!]
     userId: String!
     user: User!
+    statusCreation: PetLostCreationStatus!
 }
 
 type PhotoPetLost {
@@ -34,6 +35,12 @@ enum PetStatus {
     LOST,
     FOUND,
 }
+
+enum PetLostCreationStatus {
+  PENDING_CREATION
+  FINISH
+}
+
 input CreateLostPetInput {
     name: String!
     description: String!

@@ -1,0 +1,93 @@
+[
+  {
+    "id": "createNativeEnumType.PetLostCreationStatus",
+    "label": "Create enum type \"PetLostCreationStatus\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "type",
+        "name": "PetLostCreationStatus"
+      }
+    },
+    "precheck": [],
+    "execute": [
+      {
+        "description": "create enum type \"PetLostCreationStatus\"",
+        "sql": "CREATE TYPE \"public\".\"PetLostCreationStatus\" AS ENUM ('PENDING_CREATION', 'FINISH')",
+        "params": []
+      }
+    ],
+    "postcheck": []
+  },
+  {
+    "id": "column.public.pet_lost.statusCreation",
+    "label": "Add column \"statusCreation\" to \"pet_lost\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "statusCreation",
+        "table": "pet_lost"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"statusCreation\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "statusCreation"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"statusCreation\" on \"pet_lost\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"statusCreation\"",
+        "sql": "ALTER TABLE \"public\".\"pet_lost\" ADD COLUMN \"statusCreation\" \"PetLostCreationStatus\" DEFAULT 'PENDING_CREATION'::\"PetLostCreationStatus\" NOT NULL"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"statusCreation\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "statusCreation"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"statusCreation\" on \"pet_lost\""
+        }
+      },
+      {
+        "description": "verify column \"statusCreation\" has type \"PetLostCreationStatus\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" WHERE (\"a\".\"attrelid\" = to_regclass($1) AND \"a\".\"attname\" = $2 AND \"a\".\"atttypid\" = to_regtype($3) AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "\"public\".\"pet_lost\"",
+          "statusCreation",
+          "\"PetLostCreationStatus\""
+        ]
+      },
+      {
+        "description": "verify column \"statusCreation\" is NOT NULL",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3 AND \"is_nullable\" = $4)) AS \"result\"",
+        "params": [
+          "public",
+          "pet_lost",
+          "statusCreation",
+          "NO"
+        ]
+      }
+    ]
+  }
+]

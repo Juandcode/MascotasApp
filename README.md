@@ -80,6 +80,8 @@ backendmascotas/
 │   │   │   ├── lostPets/
 │   │   │   │   ├── createLostPetWithPhotos.ts # Pet + photos with rollback
 │   │   │   │   └── lostPetRouter.ts # POST /api/pets/lost (pet + photos, atomic-ish)
+│   │   │   ├── pets/
+│   │   │   │   └── petRouter.ts     # PATCH /api/pets/:idPet (race + color)
 │   │   │   └── uploads/
 │   │   │       ├── imageMetadata.ts # sharp re-encode: strips EXIF/XMP/GPS
 │   │   │       ├── imageUpload.ts   # Validation, Tigris upload, PhotoPetLost insert
@@ -92,6 +94,8 @@ backendmascotas/
 │   │       ├── requestGuard.ts  # Azure rate limit + Clerk auth guard
 │   │       ├── lostPet.ts       # HTTP function definition "createLostPet"
 │   │       ├── lostPetHandler.ts # Azure HTTP adapter for POST /api/pets/lost
+│   │       ├── petUpdate.ts     # HTTP function definition "updatePetAppearance"
+│   │       ├── petUpdateHandler.ts # Azure HTTP adapter for PATCH /api/pets/{idPet}
 │   │       ├── uploadHandler.ts # Azure HTTP adapter for the single upload
 │   │       ├── uploadMultipleHandler.ts # Azure HTTP adapter for several photos
 │   │       └── upload.ts        # HTTP function definitions "upload"/"uploadMultiple"
@@ -117,6 +121,8 @@ backendmascotas/
 │   ├── lostPet.test.ts          # Pet + photos creation and rollback
 │   ├── lostPetRouter.test.ts    # POST /api/pets/lost route
 │   ├── lostPetAzure.test.ts     # Azure adapter for POST /api/pets/lost
+│   ├── petAppearance.test.ts    # PATCH race/color: ownership, 404/403, validation
+│   ├── petRouter.test.ts        # PATCH /api/pets/:idPet route
 │   ├── clerkProfile.test.ts     # Clerk profile from claims / Backend API
 │   ├── rateLimit.test.ts        # Rate limiter tests
 │   ├── photoPetLost.test.ts     # Unit tests for photo persistence/ownership
@@ -495,7 +501,8 @@ Authorization: Bearer <clerk-session-token>
   GraphQL code `UNAUTHENTICATED` for `users`, `user`, and every mutation.
   `POST /api/upload/:idPet/single` and `/multiple` also require a valid token;
   the routes provision the local `user` and take the owner from it.
-  `POST /api/pets/lost` (pet + photos in one request) requires a valid token too.
+  `POST /api/pets/lost` (pet + photos in one request) and
+  `PATCH /api/pets/:idPet` (breed + color) also require a valid token.
 - `/graphql` (both `GET` and `POST`) tolerates a malformed, expired, or invalid
   token: the request continues as anonymous and each resolver decides through
   `requireAuth`. That way a stale token saved by the client cannot block public
@@ -688,6 +695,50 @@ The orchestration lives in
 `src/server/express/lostPets/createLostPetWithPhotos.ts` and is shared by Express
 (`lostPetRouter.ts`) and Azure Functions (`lostPetHandler.ts`).
 
+### Update a pet's breed and color
+
+`PATCH /api/pets/:idPet` (`application/json`; `authLevel: "function"` in Azure)
+updates only `race` and `color` of a pet that belongs to the token user:
+
+- `idPet` must be a valid UUID.
+- Body: `{ "race"?: string | null, "color"?: string | null }`; at least one of
+  the two is required. `null` or `""` clears the stored value.
+- `404` if the pet does not exist, `403` if it belongs to another user, `400`
+  for an invalid UUID/body, `401` without a valid token.
+- On success it returns `200` with `{ pet }` (the updated row). The logic lives
+  in `src/server/express/services/petLost.ts#updatePetAppearance` and is shared
+  by Express and Azure Functions.
+
+Standalone server:
+
+```bash
+curl -X PATCH "http://localhost:5000/api/pets/<pet-uuid>" \
+  -H "Authorization: Bearer <clerk-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"race":"Labrador retriever","color":"dorado / crema"}'
+```
+
+Azure Functions:
+
+```bash
+curl -X PATCH "http://localhost:7071/api/pets/<pet-uuid>?code=<function-key>" \
+  -H "Authorization: Bearer <clerk-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"race":"Labrador retriever","color":"dorado / crema"}'
+```
+
+Response:
+
+```json
+{
+  "pet": {
+    "id": "1b7c2d34-5e6f-4a8b-9c0d-1e2f3a4b5c6d",
+    "race": "Labrador retriever",
+    "color": "dorado / crema"
+  }
+}
+```
+
 ## Local run
 
 Standalone server (default port 5000, `PORT` variable):
@@ -709,16 +760,17 @@ pnpm azure:dev
 The HTTP function `graphql` is exposed at `POST/GET /api/graphql` with
 `authLevel: "function"`. Locally, the Functions host serves it at
 `http://localhost:7071/api/graphql`. The upload functions are exposed at
-`POST /api/upload/{idPet}/single` and `POST /api/upload/{idPet}/multiple`, and
-the combined creation function at `POST /api/pets/lost` (all with
-`authLevel: "function"`). The build also copies
-`src/server/graphql/schema.graphql` to
+`POST /api/upload/{idPet}/single` and `POST /api/upload/{idPet}/multiple`, the
+combined creation function at `POST /api/pets/lost`, and the appearance update
+at `PATCH /api/pets/{idPet}` (all with `authLevel: "function"`). The build also
+copies `src/server/graphql/schema.graphql` to
 `dist/src/server/graphql/schema.graphql`, which is where the handler reads it
 from.
 
 The standalone server exposes GraphQL on any path (including `/graphql`), the
-upload routes `POST /api/upload/:idPet/single` and `/multiple`, and
-`POST /api/pets/lost` (pet + photos with rollback). It also exposes `GET /health`
+upload routes `POST /api/upload/:idPet/single` and `/multiple`,
+`POST /api/pets/lost` (pet + photos with rollback), and
+`PATCH /api/pets/:idPet` (breed + color). It also exposes `GET /health`
 for readiness checks. `main.ts` only bootstraps the process; `src/server/app.ts`
 composes Express, Apollo, middleware, and routes.
 
@@ -761,7 +813,9 @@ window limiter, `upload.test.ts` covers image validation, storage, auth, and the
 standalone Express route with a mocked `@tigrisdata/storage` client, and
 `azure-function.test.ts` sends a real GraphQL request through the Functions
 handler. `prismaRepository.test.ts` covers the concurrent email creation path
-with an error shaped like Prisma 8's `SqlQueryError` (`sqlState: '23505'`).
+with an error shaped like Prisma 8's `SqlQueryError` (`sqlState: '23505'`), and
+`petAppearance.test.ts`/`petRouter.test.ts` cover `PATCH /api/pets/:idPet`
+(partial update, `null`/`""` clearing, 404/403, invalid body).
 
 ## Deploying to Azure Functions
 
