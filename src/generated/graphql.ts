@@ -58,9 +58,15 @@ export type PetLost = {
   photos?: Maybe<Array<PhotoPetLost>>;
   race?: Maybe<Scalars['String']['output']>;
   state: Scalars['String']['output'];
+  statusCreation: PetLostCreationStatus;
   user: User;
   userId: Scalars['String']['output'];
 };
+
+export enum PetLostCreationStatus {
+  Finish = 'FINISH',
+  PendingCreation = 'PENDING_CREATION'
+}
 
 export enum PetStatus {
   Found = 'FOUND',
@@ -184,6 +190,7 @@ export type ResolversTypes = ResolversObject<{
   ID: ResolverTypeWrapper<Scalars['ID']['output']>;
   Mutation: ResolverTypeWrapper<Record<PropertyKey, never>>;
   PetLost: ResolverTypeWrapper<PetLostModel>;
+  PetLostCreationStatus: PetLostCreationStatus;
   PetStatus: PetStatus;
   PhotoPetLost: ResolverTypeWrapper<Omit<PhotoPetLost, 'petLost'> & { petLost: ResolversTypes['PetLost'] }>;
   Query: ResolverTypeWrapper<Record<PropertyKey, never>>;
@@ -226,6 +233,7 @@ export type PetLostResolvers<ContextType = MyContext, ParentType extends Resolve
   photos?: Resolver<Maybe<Array<ResolversTypes['PhotoPetLost']>>, ParentType, ContextType>;
   race?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   state?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
+  statusCreation?: Resolver<ResolversTypes['PetLostCreationStatus'], ParentType, ContextType>;
   user?: Resolver<ResolversTypes['User'], ParentType, ContextType>;
   userId?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
 }>;

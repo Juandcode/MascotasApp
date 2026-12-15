@@ -145,8 +145,8 @@ pnpm azure:dev        # build + func start
 import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   matching `src/server/app.ts`.
 - `src/server/functions/index.ts`: Azure Functions entrypoint (`main` in
-  `package.json`); it imports `graphql.ts`, `upload.ts`, and `lostPet.ts` so all
-  functions are registered.
+  `package.json`); it imports `graphql.ts`, `upload.ts`, `lostPet.ts`, and
+  `petUpdate.ts` so all functions are registered.
 - `src/server/functions/graphql.ts`: registers the HTTP function `graphql`
   (`GET/POST`, route `graphql`, `authLevel: "function"`), available at
   `/api/graphql`.
@@ -161,6 +161,12 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   `POST /api/pets/lost`; parses `multipart/form-data`, authorizes the user with
   `authorizeUpload()` and delegates to `createLostPetWithPhotos()`, so it has the
   same rollback behavior as Express.
+- `src/server/functions/petUpdate.ts`: registers the HTTP function
+  `updatePetAppearance` (`PATCH`, route `pets/{idPet}`,
+  `authLevel: "function"`), available at `/api/pets/{idPet}`.
+- `src/server/functions/petUpdateHandler.ts`: Azure Functions adapter for
+  `PATCH /api/pets/{idPet}`; parses the JSON body, authorizes the user with
+  `authorizeUpload()` and delegates to `updatePetAppearance()`.
 - `src/server/functions/uploadHandler.ts`: Azure Functions adapter for the single
   upload (`file` field). Requires auth, provisions `request.user` through
   `authorizeUpload()` (same contract as `requireUserMiddleware`) and delegates to
@@ -186,14 +192,19 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   `POST /api/pets/lost` (`multipart/form-data`: `name`, `description`,
   `contact`, `color`, `race`, `status` and 1..`MAX_FILES_MULTIPLE` files in
   `files`). The owner is `request.user.id`, never a client-supplied id.
+- `src/server/express/pets/petRouter.ts`: Express router for
+  `PATCH /api/pets/:idPet` (`application/json`), which updates only `race` and
+  `color` of a pet owned by the token user (`400` invalid UUID/body, `403` not
+  the owner, `404` not found). Delegates to `updatePetAppearance()`.
 - `src/server/express/lostPets/createLostPetWithPhotos.ts`: orchestrates
   `createPetLost` + `processImagesUpload` as one operation. If the upload fails,
   `rollbackLostPet()` deletes the pet (photo rows cascade) and then its Tigris
   objects; the response carries `rolledBack`. Shared by Express and Azure.
 - `src/server/express/services/petLost.ts`: `CreateLostPetSchema`,
-  `normalizePetFields()`, and `createPetLost()`, shared by the `createLostPet`
-  mutation and `POST /api/pets/lost`. It connects the pet to the token user by
-  email.
+  `UpdatePetAppearanceSchema`, `normalizePetFields()`, `createPetLost()`, and
+  `updatePetAppearance()`, shared by the `createLostPet` mutation,
+  `POST /api/pets/lost`, and `PATCH /api/pets/:idPet`. Pet creation connects the
+  pet to the token user by id.
 - `src/server/express/services`: shared `PhotoPetLost` persistence
   (zod validation, optional pet-ownership check, Prisma insert). Used by the
   upload endpoint and the `createPhotoLostPet` mutation.
@@ -317,18 +328,23 @@ separately.
   generate UUID filenames, and never trust client filenames. Re-encode with
   `src/server/express/uploads/imageMetadata.ts` before analyzing and storing so
   EXIF/XMP/GPS metadata never reaches the bucket. The routes are
-  `POST /api/upload/:idPet/single`, `POST /api/upload/:idPet/multiple`, and
-  `POST /api/pets/lost`; `idPet` must be a UUID and the owner always comes from
-  the token.
+  `POST /api/upload/:idPet/single`, `POST /api/upload/:idPet/multiple`,
+  `POST /api/pets/lost`, and `PATCH /api/pets/:idPet`; `idPet` must be a UUID
+  and the owner always comes from the token.
 - The combined creation route (`POST /api/pets/lost`) must go through
   `createLostPetWithPhotos()` in
   `src/server/express/lostPets/createLostPetWithPhotos.ts`: create the pet, then
   upload the photos, and call `rollbackLostPet()` if the upload fails. Keep both
   transports on that same function; do not reimplement the rollback in a router
   or handler.
+- The appearance route (`PATCH /api/pets/:idPet`) must go through
+  `updatePetAppearance()` in `src/server/express/services/petLost.ts`. It only
+  writes `race` and `color`, requires at least one of them, verifies existence
+  (`404`) and ownership (`403`), and `""`/`null` clears a value. Keep both
+  transports on that same function.
 - Persist `PetLost` through `src/server/express/services/petLost.ts` (used by the
-  `createLostPet` mutation and the combined endpoint); do not duplicate the zod
-  schema or the `petLost.create` call.
+  `createLostPet` mutation, the combined endpoint, and the appearance route); do
+  not duplicate the zod schema or the `petLost.create`/`update` call.
 - Persist `PhotoPetLost` through `src/server/express/services`; do not
   duplicate the insert in the upload handler or the mutation. If the insert
   fails after a Tigris upload, delete the object with `deleteImage()`.
@@ -416,6 +432,10 @@ separately.
   `src/server/express/lostPets/lostPetRouter.ts` with a fake user middleware (see
   `tests/lostPetRouter.test.ts`) and the Azure handler by building a `FormData`
   request (see `tests/lostPetAzure.test.ts`).
+- For `PATCH /api/pets/:idPet`, test `updatePetAppearance()` with fake
+  `db.orm.public.PetLost` collections (updates, `null`/`""` clearing, 404, 403,
+  invalid body) and the router with a fake user middleware (see
+  `tests/petAppearance.test.ts` and `tests/petRouter.test.ts`).
 - Run `pnpm test` before considering a change done.
 - The handler test sets a dummy `DATABASE_URL` before importing the handler so
   the Prisma context can be constructed without a real database.

@@ -5,6 +5,7 @@ import { expressMiddleware } from "@as-integrations/express5";
 import type { ApolloServer } from "@apollo/server";
 import { uploadRouter } from "./uploads/uploadRouter.ts";
 import { lostPetRouter } from "./lostPets/lostPetRouter.ts";
+import { petRouter } from "./pets/petRouter.ts";
 import { prisma } from "../infrastructure/prisma.ts";
 import type { MyContext } from "../context.ts";
 import { logger } from "../../helpers/logger.ts";
@@ -67,6 +68,7 @@ export const createHttpServer = (
     clerkAuthMiddleware,
     requireUserMiddleware,
     lostPetRouter,
+    petRouter,
   );
   app.use(
     "/graphql",
