@@ -10,7 +10,9 @@ import {
 
 // Desactiva la caché en disco para no llenar /tmp (soluciona ENOSPC y EACCES)
 env.useBrowserCache = false;
-env.useFSCache = false;
+env.useFSCache = true;
+env.cacheDir = "/tmp/transformers-cache";
+
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 // Cambiamos large-patch14 (~1.7 GB) por base-patch32 (~150 MB en q8) para no agotar la RAM
