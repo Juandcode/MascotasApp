@@ -1,6 +1,6 @@
+import fs from "node:fs/promises";
 import {
   env,
-  AutoModel,
   AutoProcessor,
   AutoTokenizer,
   CLIPTextModelWithProjection,
@@ -8,35 +8,42 @@ import {
   pipeline,
 } from "@huggingface/transformers";
 
-// Desactiva la caché en disco para no llenar /tmp (soluciona ENOSPC y EACCES)
+const CACHE_DIR = "/tmp/transformers-cache";
+
 env.useBrowserCache = false;
 env.useFSCache = true;
-env.cacheDir = "/tmp/transformers-cache";
+env.cacheDir = CACHE_DIR;
 
+// Reduce el consumo de RAM de hilos paralelos en ONNX Runtime
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads = 1;
+}
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
-// Cambiamos large-patch14 (~1.7 GB) por base-patch32 (~150 MB en q8) para no agotar la RAM
 const CLIP_ID = "Xenova/clip-vit-base-patch32";
-const DINOV2_MODEL_ID = "Xenova/dinov2-base";
+
+async function clearCache() {
+  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => { });
+}
 
 async function createVisionModels() {
-  const [
-    detector,
-    tokenizer,
-    clipTexto,
-    clipVisionProcesador,
-    clipVision,
-    dinoProcesador,
-    dinoModelo,
-  ] = await Promise.all([
-    pipeline("object-detection", OBJECT_DETECTION_MODEL, { dtype: "q8" }),
-    AutoTokenizer.from_pretrained(CLIP_ID),
-    CLIPTextModelWithProjection.from_pretrained(CLIP_ID, { dtype: "q8" }),
-    AutoProcessor.from_pretrained(CLIP_ID),
-    CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, { dtype: "q8" }),
-    AutoProcessor.from_pretrained(DINOV2_MODEL_ID),
-    AutoModel.from_pretrained(DINOV2_MODEL_ID, { dtype: "q8" }),
-  ]);
+  // 1. Carga detector y limpia /tmp inmediatamente para liberar RAM (tmpfs)
+  const detector = await pipeline("object-detection", OBJECT_DETECTION_MODEL, {
+    dtype: "q8",
+  });
+  await clearCache();
+
+  // 2. Carga CLIP (texto y visión) y limpia /tmp inmediatamente
+  const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
+  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, {
+    dtype: "q8",
+  });
+  const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
+  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(
+    CLIP_ID,
+    { dtype: "q8" }
+  );
+  await clearCache();
 
   return {
     detector,
@@ -44,8 +51,6 @@ async function createVisionModels() {
     clipTexto,
     clipVisionProcesador,
     clipVision,
-    dinoProcesador,
-    dinoModelo,
   };
 }
 
