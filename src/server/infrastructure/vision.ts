@@ -8,28 +8,36 @@ import {
   pipeline,
 } from "@huggingface/transformers";
 
-env.cacheDir = "/tmp/transformers-cache";
+// Desactiva la caché en disco para no llenar /tmp (soluciona ENOSPC y EACCES)
+env.useBrowserCache = false;
+env.useFSCache = false;
+
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
-//const ZERO_SHOT_MODEL = "Xenova/clip-vit-base-patch32";
-//const CLIP_ID = "Xenova/clip-vit-base-patch32";
-const CLIP_ID = "Xenova/clip-vit-large-patch14";
+// Cambiamos large-patch14 (~1.7 GB) por base-patch32 (~150 MB en q8) para no agotar la RAM
+const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
 async function createVisionModels() {
-  const detector = await pipeline("object-detection", OBJECT_DETECTION_MODEL);
-  //const classifier = await pipeline("zero-shot-image-classification", ZERO_SHOT_MODEL);
-
-  const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
-  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID);
-  const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
-  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID);
-
-  const dinoProcesador = await AutoProcessor.from_pretrained(DINOV2_MODEL_ID);
-  const dinoModelo = await AutoModel.from_pretrained(DINOV2_MODEL_ID);
+  const [
+    detector,
+    tokenizer,
+    clipTexto,
+    clipVisionProcesador,
+    clipVision,
+    dinoProcesador,
+    dinoModelo,
+  ] = await Promise.all([
+    pipeline("object-detection", OBJECT_DETECTION_MODEL, { dtype: "q8" }),
+    AutoTokenizer.from_pretrained(CLIP_ID),
+    CLIPTextModelWithProjection.from_pretrained(CLIP_ID, { dtype: "q8" }),
+    AutoProcessor.from_pretrained(CLIP_ID),
+    CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, { dtype: "q8" }),
+    AutoProcessor.from_pretrained(DINOV2_MODEL_ID),
+    AutoModel.from_pretrained(DINOV2_MODEL_ID, { dtype: "q8" }),
+  ]);
 
   return {
     detector,
-    //classifier,
     tokenizer,
     clipTexto,
     clipVisionProcesador,
