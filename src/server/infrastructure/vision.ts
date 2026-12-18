@@ -1,4 +1,5 @@
 import {
+  env,
   AutoModel,
   AutoProcessor,
   AutoTokenizer,
@@ -7,6 +8,7 @@ import {
   pipeline,
 } from "@huggingface/transformers";
 
+env.cacheDir = "/tmp/transformers-cache";
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 //const ZERO_SHOT_MODEL = "Xenova/clip-vit-base-patch32";
 //const CLIP_ID = "Xenova/clip-vit-base-patch32";
