@@ -16,4 +16,9 @@ export default definePrismaConfig({
     db: { connection: process.env["DATABASE_URL"]! },
   }),
   skills: { agents: ["claude", "agents"] },
+  service: {
+    install: "pnpm install",
+    build: "pnpm run build",
+    start: "pnpm start",
+  },
 });
