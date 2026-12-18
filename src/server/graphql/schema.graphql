@@ -73,6 +73,7 @@ input CreatePhotoLostPetInput {
 type Query {
     pets: [PetLost!]!
     pet(id: ID!): PetLost
+    petsByUser: [PetLost!]!
     users: [User!]!
     user(id: ID!): User
 }
