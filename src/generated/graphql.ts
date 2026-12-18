@@ -100,6 +100,7 @@ export type Query = {
   __typename?: 'Query';
   pet?: Maybe<PetLost>;
   pets: Array<PetLost>;
+  petsByUser: Array<PetLost>;
   user?: Maybe<User>;
   users: Array<User>;
 };
@@ -278,6 +279,7 @@ export type PhotoPetLostResolvers<ContextType = MyContext, ParentType extends Re
 export type QueryResolvers<ContextType = MyContext, ParentType extends ResolversParentTypes['Query'] = ResolversParentTypes['Query']> = ResolversObject<{
   pet?: Resolver<Maybe<ResolversTypes['PetLost']>, ParentType, ContextType, RequireFields<QueryPetArgs, 'id'>>;
   pets?: Resolver<Array<ResolversTypes['PetLost']>, ParentType, ContextType>;
+  petsByUser?: Resolver<Array<ResolversTypes['PetLost']>, ParentType, ContextType>;
   user?: Resolver<Maybe<ResolversTypes['User']>, ParentType, ContextType, RequireFields<QueryUserArgs, 'id'>>;
   users?: Resolver<Array<ResolversTypes['User']>, ParentType, ContextType>;
 }>;
