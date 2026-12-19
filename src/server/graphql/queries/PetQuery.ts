@@ -5,20 +5,20 @@ import { requireCurrentUser } from "../../auth/currentUser.ts";
 
 export const getPets: QueryResolvers["pets"] = async (_, __, contextValue) =>
   contextValue.db.orm.public.PetLost.include("user")
-    .include("photos").where((pet) => pet.statusCreation.eq(PetLostCreationStatus.Finish))
+    .include("photos")
+    .where((pet) => pet.statusCreation.eq(PetLostCreationStatus.Finish))
     .orderBy((pet) => pet.createdAt.desc())
     .all();
 
 export const getPetsByUser: QueryResolvers["pets"] = async (_, __, contextValue) => {
   const user = await requireCurrentUser(contextValue);
 
-  return contextValue.db.orm.public.PetLost
-    .include("photos")
+  return contextValue.db.orm.public.PetLost.include("photos")
     .include("analysis")
-    .where(pet => pet.userId.eq(user.id))
+    .where((pet) => pet.userId.eq(user.id))
     .orderBy((pet) => pet.createdAt.desc())
     .all();
-}
+};
 export const getPet: QueryResolvers["pet"] = (_, args, contextValue) => {
   const parsed = z.uuid().safeParse(args.id);
 

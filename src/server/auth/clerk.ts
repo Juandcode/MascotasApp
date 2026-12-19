@@ -14,11 +14,7 @@ export type AuthUser = {
 };
 
 export type AuthFailureReason =
-  | "missing"
-  | "invalid"
-  | "expired"
-  | "not_configured"
-  | "verification_failed";
+  "missing" | "invalid" | "expired" | "not_configured" | "verification_failed";
 
 const PUBLIC_MESSAGES: Record<AuthFailureReason, string> = {
   missing: "Debes iniciar sesión para realizar esta acción",

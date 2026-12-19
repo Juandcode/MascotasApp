@@ -25,8 +25,7 @@ export async function requireUserMiddleware(
   } catch (error) {
     if (error instanceof GraphQLError) {
       const status =
-        (error.extensions?.http as { status?: number } | undefined)?.status ??
-        DEFAULT_ERROR_STATUS;
+        (error.extensions?.http as { status?: number } | undefined)?.status ?? DEFAULT_ERROR_STATUS;
       logger.debug(
         `[auth] rejected ${request.method} ${request.originalUrl.split("?")[0]} status=${status} code=${String(error.extensions?.code ?? "UNAUTHENTICATED")}`,
       );

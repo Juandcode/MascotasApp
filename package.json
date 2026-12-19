@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "azure:start": "func start",
     "azure:dev": "pnpm run build && func start",
     "test": "vitest run",
@@ -22,13 +23,6 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.21.0",
-      "onFail": "download"
-    }
-  },
   "packageManager": "pnpm@12.21.0",
   "type": "module",
   "devDependencies": {

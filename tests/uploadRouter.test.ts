@@ -9,7 +9,8 @@ const { processImageUpload, processImagesUpload } = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/server/express/uploads/imageUpload.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/server/express/uploads/imageUpload.ts")>();
+  const actual =
+    await importOriginal<typeof import("../src/server/express/uploads/imageUpload.ts")>();
 
   return { ...actual, processImageUpload, processImagesUpload };
 });

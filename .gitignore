@@ -3,3 +3,4 @@ dist/
 .env
 local.settings.json
 src/generated/prisma/
+.prisma/

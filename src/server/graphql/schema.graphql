@@ -1,29 +1,29 @@
 scalar DateTime
 
 type User {
-    id: ID!
-    name: String!
-    lastName: String!
-    email: String!
-    pets: [PetLost!]!
+  id: ID!
+  name: String!
+  lastName: String!
+  email: String!
+  pets: [PetLost!]!
 }
 
 type PetLost {
-    id: ID!
-    name: String!
-    description: String!
-    contact: String
-    color: String
-    race: String
-    state: String!
-    createdAt: DateTime!
-    photos: [PhotoPetLost!]
-    userId: String!
-    user: User!
-    statusCreation: PetLostCreationStatus!
-    latitude: Float!
-    longitude: Float!
-    analysis: PetLostAnalysis
+  id: ID!
+  name: String!
+  description: String!
+  contact: String
+  color: String
+  race: String
+  state: String!
+  createdAt: DateTime!
+  photos: [PhotoPetLost!]
+  userId: String!
+  user: User!
+  statusCreation: PetLostCreationStatus!
+  latitude: Float!
+  longitude: Float!
+  analysis: PetLostAnalysis
 }
 
 type PetLostAnalysis {
@@ -36,16 +36,16 @@ type PetLostAnalysis {
 }
 
 type PhotoPetLost {
-    id: ID!
-    petId: String!
-    petLost: PetLost!
-    url: String!
-    key: String!
-    # embedding NO se expone en GraphQL: es Unsupported(vector) y solo sirve para búsqueda interna
+  id: ID!
+  petId: String!
+  petLost: PetLost!
+  url: String!
+  key: String!
+  # embedding NO se expone en GraphQL: es Unsupported(vector) y solo sirve para búsqueda interna
 }
 enum PetStatus {
-    LOST,
-    FOUND,
+  LOST
+  FOUND
 }
 
 enum PetLostCreationStatus {
@@ -54,33 +54,33 @@ enum PetLostCreationStatus {
 }
 
 input CreateLostPetInput {
-    name: String!
-    description: String!
-    contact: String
-    color: String
-    race: String
-    status: PetStatus!
-    latitude: Float!
-    longitude: Float!
+  name: String!
+  description: String!
+  contact: String
+  color: String
+  race: String
+  status: PetStatus!
+  latitude: Float!
+  longitude: Float!
 }
 
 input CreatePhotoLostPetInput {
-    key: String!
-    url: String!
-    petId: String!
+  key: String!
+  url: String!
+  petId: String!
 }
 
 type Query {
-    pets: [PetLost!]!
-    pet(id: ID!): PetLost
-    petsByUser: [PetLost!]!
-    users: [User!]!
-    user(id: ID!): User
+  pets: [PetLost!]!
+  pet(id: ID!): PetLost
+  petsByUser: [PetLost!]!
+  users: [User!]!
+  user(id: ID!): User
 }
 
 type Mutation {
-    createLostPet(input: CreateLostPetInput!): PetLost!
-    createPhotoLostPet(input: CreatePhotoLostPetInput!): PhotoPetLost
-    # Aprovisiona el usuario local desde el token de Clerk (upsert por email).
-    createUser: User!
+  createLostPet(input: CreateLostPetInput!): PetLost!
+  createPhotoLostPet(input: CreatePhotoLostPetInput!): PhotoPetLost
+  # Aprovisiona el usuario local desde el token de Clerk (upsert por email).
+  createUser: User!
 }

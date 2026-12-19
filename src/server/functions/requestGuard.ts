@@ -18,8 +18,7 @@ export type RequestGuardOptions = {
 };
 
 export type RequestGuardResult =
-  | { ok: true; auth: AuthUser | null }
-  | { ok: false; response: HttpResponseInit };
+  { ok: true; auth: AuthUser | null } | { ok: false; response: HttpResponseInit };
 
 /**
  * Aplica el límite de peticiones por IP y verifica el token de Clerk.
