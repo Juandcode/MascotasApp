@@ -27,7 +27,6 @@ export type ServerApp = {
 };
 
 export async function createServerApp(): Promise<ServerApp> {
-
   // Vision models warm-up: loaded once at startup, retried lazily if it fails.
   // void loadVisionModels().catch((error: unknown) => {
   //   console.error("[startup] vision models failed to load", error);

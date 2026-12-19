@@ -135,19 +135,19 @@ const frasesPerro = (r: string): string[] =>
   r === ETIQUETA_MESTIZO_PERRO
     ? [`a photo of a ${r}`, `a photo of a ${r}.`, `a close-up photo of a ${r}`]
     : [
-      `a photo of a ${r}, a breed of dog.`,
-      `a photo of a ${r} dog.`,
-      `a close-up photo of a ${r}.`,
-    ];
+        `a photo of a ${r}, a breed of dog.`,
+        `a photo of a ${r} dog.`,
+        `a close-up photo of a ${r}.`,
+      ];
 
 const frasesGato = (r: string): string[] =>
   r === ETIQUETA_MESTIZO_GATO
     ? [`a photo of a ${r}`, `a photo of a ${r}.`, `a close-up photo of a ${r}`]
     : [
-      `a photo of a ${r} cat.`,
-      `a photo of a ${r}, a breed of cat.`,
-      `a close-up photo of a ${r} cat.`,
-    ];
+        `a photo of a ${r} cat.`,
+        `a photo of a ${r}, a breed of cat.`,
+        `a close-up photo of a ${r} cat.`,
+      ];
 
 async function construirClasificadores(models: VisionModels): Promise<Clasificadores> {
   const etiquetasPerro = [...RAZAS_PERRO, ETIQUETA_MESTIZO_PERRO];
@@ -385,7 +385,10 @@ async function procesarFoto(
     tipo: ANIMALES[principal.label],
     confianzaTipo: principal.score,
     cantidadAnimales: animales.length,
-    rankingRaza: esPerro || esGato ? clasificar(imgEmb, esPerro ? clasificadores.perro : clasificadores.gato) : undefined,
+    rankingRaza:
+      esPerro || esGato
+        ? clasificar(imgEmb, esPerro ? clasificadores.perro : clasificadores.gato)
+        : undefined,
     rankingColor: clasificar(imgEmb, clasificadores.color[sustantivo]),
     embedding: conEmbedding ? await embeddingDino(models, recorte) : undefined,
   };
@@ -614,7 +617,10 @@ export async function analizarFotos(
   }));
 
   if (conEmbedding) {
-    resultado.embeddings = usadas.map((f) => ({ indice: f.indice, embedding: f.embedding as number[] }));
+    resultado.embeddings = usadas.map((f) => ({
+      indice: f.indice,
+      embedding: f.embedding as number[],
+    }));
   }
 
   return resultado;

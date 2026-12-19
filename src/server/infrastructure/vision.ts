@@ -26,7 +26,7 @@ const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
 async function clearCache() {
-  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => { });
+  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => {});
 }
 
 async function createVisionModels() {
@@ -44,10 +44,7 @@ async function createVisionModels() {
   await clearCache();
 
   const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
-  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(
-    CLIP_ID,
-    { dtype: "q8" }
-  );
+  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, { dtype: "q8" });
   await clearCache();
 
   // 3. DINOv2 (~90 MB en q8)

@@ -42,18 +42,18 @@ export function normalizePetFields(fields: Record<string, unknown>): unknown {
     race: read(fields.race),
     status: read(fields.status),
     latitude: read(fields.latitude),
-    longitude: read(fields.longitude)
+    longitude: read(fields.longitude),
   };
 }
 
 export type CreatePetLostResult =
   | { ok: true; pet: PetLostWithUser }
   | {
-    ok: false;
-    status: 400;
-    error: string;
-    fieldErrors: Record<string, string[] | undefined>;
-  };
+      ok: false;
+      status: 400;
+      error: string;
+      fieldErrors: Record<string, string[] | undefined>;
+    };
 
 export type CreatePetLostInput = z.infer<typeof CreateLostPetSchema>;
 
@@ -165,11 +165,11 @@ export const UpdatePetAppearanceSchema = z
 export type UpdatePetAppearanceResult =
   | { ok: true; pet: PetLost }
   | {
-    ok: false;
-    status: 400;
-    error: string;
-    fieldErrors?: Record<string, string[] | undefined>;
-  }
+      ok: false;
+      status: 400;
+      error: string;
+      fieldErrors?: Record<string, string[] | undefined>;
+    }
   | { ok: false; status: 403 | 404; error: string; fieldErrors?: undefined };
 
 /**

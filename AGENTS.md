@@ -43,6 +43,7 @@ pnpm start            # node dist/main.js
 pnpm lint             # eslint .
 pnpm typecheck        # tsc --noEmit
 pnpm format           # prettier --write .
+pnpm format:check     # prettier --check . (no escribe; lo usa la CI)
 pnpm test             # vitest run
 pnpm test:watch       # vitest
 pnpm generate         # GraphQL Code Generator (src/generated/graphql.ts)
@@ -63,7 +64,8 @@ pnpm azure:dev        # build + func start
 `.github/workflows/ci.yml` is CI only (no deploy). It runs on every pull request
 into `main` (`opened`, `synchronize`, `reopened`) and via `workflow_dispatch`:
 job `quality` runs `pnpm install --frozen-lockfile`, `pnpm lint`,
-`pnpm typecheck`, and `pnpm test`; job `build` (`needs: quality`) runs
+`pnpm format:check`, `pnpm typecheck`, and `pnpm test`; job `build`
+(`needs: quality`) runs
 `pnpm build`, checks `dist/main.js`, `dist/src/server/functions/index.js`, and
 `dist/src/server/graphql/schema.graphql`, and uploads `dist/` as an artifact.
 It uses Node.js 24 and the pnpm version from `packageManager`
@@ -483,6 +485,7 @@ partial pet-without-photos or pet-without-analysis state.
 
 ```bash
 pnpm lint
+pnpm format:check
 pnpm test
 pnpm typecheck
 ```

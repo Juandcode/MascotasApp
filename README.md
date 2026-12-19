@@ -253,6 +253,7 @@ ENVIRONMENT=dev
 | `pnpm typecheck`                  | `tsc --noEmit`                                               |
 | `pnpm lint`                       | `eslint .`                                                   |
 | `pnpm format`                     | Formats the code with Prettier                               |
+| `pnpm format:check`               | Checks formatting without writing (`prettier --check .`)     |
 | `pnpm test`                       | Vitest, single run                                           |
 | `pnpm test:watch`                 | Vitest in watch mode                                         |
 | `pnpm generate`                   | Runs GraphQL Code Generator (`gql-gen --config codegen.yml`) |
@@ -899,8 +900,8 @@ Tigris objects.
 `main` (`opened`, `synchronize`, `reopened`) and can be started manually with
 `workflow_dispatch`:
 
-1. **Lint, typecheck and tests**: `pnpm install --frozen-lockfile`,
-   `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+1. **Lint, format, typecheck and tests**: `pnpm install --frozen-lockfile`,
+   `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`.
 2. **Build** (needs the previous job): `pnpm build`, a check that `dist/main.js`,
    `dist/src/server/functions/index.js`, and
    `dist/src/server/graphql/schema.graphql` exist, and upload of `dist/` as the

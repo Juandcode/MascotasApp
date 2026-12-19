@@ -2,3 +2,11 @@ dist/
 .idea/
 node_modules/
 coverage/
+.agents/
+.claude/
+migrations/
+.opencode/
+.vscode/
+src/generated/
+src/prisma/
+pnpm-lock.yaml
