@@ -27,7 +27,9 @@ const queryLogger: SqlMiddleware = {
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
-  throw new Error("DATABASE_URL is not defined");
+  logger.warn(
+    "[startup] DATABASE_URL is not set: the server will start, but database queries will fail",
+  );
 }
 
 /**
