@@ -39,17 +39,17 @@ export type ImageUploadInput = {
 
 type ImageUploadResult =
   | {
-    ok: true;
-    status: 201;
-    body: {
-      photoId: string;
-      filename: string;
-      key: string;
-      url: string;
-      size: number;
-      mimetype: string;
-    };
-  }
+      ok: true;
+      status: 201;
+      body: {
+        photoId: string;
+        filename: string;
+        key: string;
+        url: string;
+        size: number;
+        mimetype: string;
+      };
+    }
   | ErrorResult;
 
 export type UploadedImageMetadata = {
@@ -277,10 +277,10 @@ type AnalysisSummary = Pick<
 
 export type MultipleImageUploadResult =
   | {
-    ok: true;
-    status: 201;
-    body: { photos: StoredPhoto[]; skipped: SkippedPhoto[]; analysis: AnalysisSummary };
-  }
+      ok: true;
+      status: 201;
+      body: { photos: StoredPhoto[]; skipped: SkippedPhoto[]; analysis: AnalysisSummary };
+    }
   | ErrorResult;
 
 /** Foto ya analizada y subida a Tigris, pendiente de persistir en base de datos. */
@@ -291,14 +291,14 @@ export type PreparedPhoto = UploadedImageMetadata & {
 
 export type PrepareImagesUploadResult =
   | {
-    ok: true;
-    status: 201;
-    body: {
-      photos: PreparedPhoto[];
-      skipped: SkippedPhoto[];
-      analysis: AnalysisSummary;
-    };
-  }
+      ok: true;
+      status: 201;
+      body: {
+        photos: PreparedPhoto[];
+        skipped: SkippedPhoto[];
+        analysis: AnalysisSummary;
+      };
+    }
   | ErrorResult;
 
 export type PrepareImagesUploadInput = MultipleImageUploadInput & {
