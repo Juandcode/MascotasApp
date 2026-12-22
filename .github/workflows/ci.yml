@@ -113,11 +113,19 @@ jobs:
     steps:
       - name: Pasar el PR a draft mientras corren los checks
         env:
-          GH_TOKEN: ${{ github.token }}
+          # `github.token` (GITHUB_TOKEN) devuelve "Resource not accessible by
+          # integration" en convertPullRequestToDraft, por eso se usa un PAT
+          # fine-grained guardado en el secret MERGE_GATE_TOKEN.
+          GH_TOKEN: ${{ secrets.MERGE_GATE_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Falta el secret MERGE_GATE_TOKEN (PAT con Pull requests e Issues en Read and write)."
+            exit 1
+          fi
 
           LABEL="quality-gate-blocked"
           PR_JSON=$(gh pr view "$PR_NUMBER" -R "$REPO" --json id,isDraft)
@@ -152,7 +160,7 @@ jobs:
     steps:
       - name: Bloquear o desbloquear el merge según el resultado
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.MERGE_GATE_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           LOCK_RESULT: ${{ needs.lock-pr.result }}
@@ -160,6 +168,11 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
           set -euo pipefail
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Falta el secret MERGE_GATE_TOKEN (PAT con Pull requests e Issues en Read and write)."
+            exit 1
+          fi
 
           LABEL="quality-gate-blocked"
           PR_JSON=$(gh pr view "$PR_NUMBER" -R "$REPO" --json id,isDraft,labels)
