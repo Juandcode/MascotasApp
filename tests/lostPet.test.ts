@@ -18,7 +18,7 @@ vi.mock("../src/server/infrastructure/tigris.ts", async (importOriginal) => {
   return { ...actual, deleteImage };
 });
 
-import { createLostPetWithPhotos } from "../src/server/express/lostPets/createLostPetWithPhotos.ts";
+import { createLostPetWithPhotos } from "../src/server/express/routes/lostPets/createLostPetWithPhotos.ts";
 import { normalizePetFields } from "../src/server/express/services/petLost.ts";
 import { callsTo, fakeCollection, mockOf, wasCalled } from "./helpers/fakeDb.ts";
 

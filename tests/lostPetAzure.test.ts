@@ -14,7 +14,7 @@ const { createLostPetWithPhotos, resolveAuthFromHeader, requireCurrentUser } = v
   };
 });
 
-vi.mock("../src/server/express/lostPets/createLostPetWithPhotos.ts", () => ({
+vi.mock("../src/server/express/routes/lostPets/createLostPetWithPhotos.ts", () => ({
   createLostPetWithPhotos,
   MAX_FILES_LOST_PET: 6,
   MAX_REQUEST_SIZE_BYTES_LOST_PET: 6 * 15 * 1024 * 1024 + 2 * 1024 * 1024,

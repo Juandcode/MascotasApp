@@ -7,7 +7,7 @@ import {
 import {
   MAX_REQUEST_SIZE_BYTES_LOST_PET,
   createLostPetWithPhotos,
-} from "../express/lostPets/createLostPetWithPhotos.ts";
+} from "../express/routes/lostPets/createLostPetWithPhotos.ts";
 import { normalizePetFields } from "../express/services/petLost.ts";
 import { logger } from "../../helpers/logger.ts";
 import { authorizeUpload, createRejecter, isFile } from "./uploadHandler.ts";

@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MyContext } from "../src/server/context.ts";
+
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: {
+    orm: { public: { User: null as unknown } },
+  },
+}));
+
+vi.mock("../src/server/infrastructure/prisma.ts", () => ({ prisma: prismaMock }));
+
 import { createUser } from "../src/server/graphql/mutations/UserMutation.ts";
 import { getUser, getUsers } from "../src/server/graphql/queries/UserQuery.ts";
 import { callsTo, fakeCollection, mockOf, wasCalled } from "./helpers/fakeDb.ts";
@@ -27,6 +36,7 @@ function createContext(authenticated = true) {
     first: vi.fn().mockResolvedValue(user),
     create: vi.fn().mockResolvedValue(user),
   });
+  prismaMock.orm.public.User = collection;
 
   const context = {
     db: { orm: { public: { User: collection } } },
