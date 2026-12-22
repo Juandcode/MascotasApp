@@ -6,7 +6,9 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    # `ready_for_review` vuelve a correr el gate si alguien marca el PR como
+    # listo manualmente estando en draft; así no se puede saltar el bloqueo.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -96,12 +98,50 @@ jobs:
           retention-days: 7
 
   # GitHub Free no permite rulesets ni required status checks en repos
-  # privados. Como un PR en draft no se puede mergear, este job mantiene el PR
-  # en draft (y etiquetado) mientras falle quality o build, y lo marca como
-  # listo para revisar solo cuando ambos pasan.
+  # privados. Como un PR en draft no se puede mergear, este job pasa el PR a
+  # draft en cuanto empieza la ejecución (antes de que corran los checks) para
+  # que no se pueda mergear mientras los stages están pendientes.
+  lock-pr:
+    name: Bloquear merge mientras corren los checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Pasar el PR a draft mientras corren los checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          LABEL="quality-gate-blocked"
+          PR_JSON=$(gh pr view "$PR_NUMBER" -R "$REPO" --json id,isDraft)
+          PR_ID=$(echo "$PR_JSON" | jq -r '.id')
+          IS_DRAFT=$(echo "$PR_JSON" | jq -r '.isDraft')
+
+          if [ "$IS_DRAFT" = "false" ]; then
+            gh api graphql \
+              -f query='mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }' \
+              -F id="$PR_ID"
+            gh label create "$LABEL" -R "$REPO" \
+              --description "PR bloqueado por el quality gate" \
+              --color "d93f0b" --force || true
+            gh pr edit "$PR_NUMBER" -R "$REPO" --add-label "$LABEL"
+            echo "PR pasado a draft hasta que terminen los checks."
+          else
+            echo "El PR ya estaba en draft; se mantiene así."
+          fi
+
+  # Al terminar, solo desbloquea (marca Ready for review) si el PR lo pasó a
+  # draft este gate (etiqueta presente) y todos los jobs terminaron en success.
   merge-gate:
     name: Merge gate (draft hasta que pase todo)
-    needs: [quality, build]
+    needs: [lock-pr, quality, build]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -115,6 +155,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          LOCK_RESULT: ${{ needs.lock-pr.result }}
           QUALITY_RESULT: ${{ needs.quality.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
@@ -126,16 +167,18 @@ jobs:
           IS_DRAFT=$(echo "$PR_JSON" | jq -r '.isDraft')
           HAS_LABEL=$(echo "$PR_JSON" | jq -r --arg label "$LABEL" '[.labels[].name] | index($label) != null')
 
-          if [ "$QUALITY_RESULT" = "success" ] && [ "$BUILD_RESULT" = "success" ]; then
+          if [ "$LOCK_RESULT" = "success" ] && [ "$QUALITY_RESULT" = "success" ] && [ "$BUILD_RESULT" = "success" ]; then
             echo "Todos los stages pasaron."
-            if [ "$HAS_LABEL" = "true" ]; then
+            if [ "$IS_DRAFT" = "true" ] && [ "$HAS_LABEL" = "true" ]; then
               gh api graphql \
                 -f query='mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }' \
                 -F id="$PR_ID"
+            fi
+            if [ "$HAS_LABEL" = "true" ]; then
               gh pr edit "$PR_NUMBER" -R "$REPO" --remove-label "$LABEL"
             fi
           else
-            echo "Falló quality ($QUALITY_RESULT) o build ($BUILD_RESULT): se bloquea el merge."
+            echo "Falló lock ($LOCK_RESULT), quality ($QUALITY_RESULT) o build ($BUILD_RESULT): se bloquea el merge."
             if [ "$IS_DRAFT" = "false" ]; then
               gh api graphql \
                 -f query='mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }' \
