@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: {
+    orm: { public: { User: null as unknown } },
+  },
+}));
+
+vi.mock("../src/server/infrastructure/prisma.ts", () => ({ prisma: prismaMock }));
+
 vi.mock("../src/server/auth/clerkProfile.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/server/auth/clerkProfile.ts")>();
 
@@ -54,6 +62,7 @@ function createContext(authenticated = true) {
     first: vi.fn().mockResolvedValue(localUser),
     create: vi.fn().mockResolvedValue(localUser),
   });
+  prismaMock.orm.public.User = user;
 
   const context = {
     db: { orm: { public: { PetLost: petLost, User: user } } },

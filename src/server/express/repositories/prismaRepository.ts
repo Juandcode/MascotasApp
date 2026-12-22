@@ -1,5 +1,5 @@
 import type { UserWithPets } from "../../db/models.ts";
-import { prisma, type Db } from "../../infrastructure/prisma.ts";
+import { prisma } from "../../infrastructure/prisma.ts";
 
 interface SavePhotosLostPet {
   petId: string;
@@ -11,6 +11,21 @@ export type NewUserInput = {
   email: string;
   name: string;
   lastName: string;
+};
+
+export type FotoCercana = {
+  petId: string;
+  photoId: string;
+  url: string;
+  similarity: number;
+};
+
+export type PetResumen = {
+  id: string;
+  name: string;
+  color: string | null;
+  race: string | null;
+  photos: { url: string }[];
 };
 
 /**
@@ -50,13 +65,18 @@ function isUniqueEmailConflict(error: unknown): boolean {
   return false;
 }
 
-function prismaRepository(db: Db = prisma) {
-  async function saveLostPetPhotos(photosLostPet: SavePhotosLostPet[]) {
+/**
+ * Acceso a datos de la aplicación. Importa el cliente Prisma directamente en
+ * lugar de recibirlo por constructor; los tests lo sustituyen mockeando
+ * `src/server/infrastructure/prisma.ts`.
+ */
+export class PrismaRepository {
+  async saveLostPetPhotos(photosLostPet: SavePhotosLostPet[]): Promise<void> {
     for (const f of photosLostPet) {
       const vector = `[${f.embedding.join(",")}]`;
 
-      await db.execute(
-        db.raw.sql`
+      await prisma.execute(
+        prisma.raw.sql`
           INSERT INTO "photopet_lost" ("pet_id", "url", "embedding")
           VALUES (${f.petId}, ${f.url}, ${vector}::vector)
         `
@@ -78,8 +98,8 @@ function prismaRepository(db: Db = prisma) {
    * perdedora recibe `23505` y devuelve la fila que ganó en lugar de propagar
    * el error.
    */
-  async function findOrCreateUserByEmail(input: NewUserInput): Promise<UserWithPets> {
-    const existing = await db.orm.public.User.include("pets")
+  async findOrCreateUserByEmail(input: NewUserInput): Promise<UserWithPets> {
+    const existing = await prisma.orm.public.User.include("pets")
       .where((user) => user.email.eq(input.email))
       .first();
 
@@ -88,7 +108,7 @@ function prismaRepository(db: Db = prisma) {
     }
 
     try {
-      return await db.orm.public.User.include("pets").create(input);
+      return await prisma.orm.public.User.include("pets").create(input);
     } catch (error) {
       if (!isUniqueEmailConflict(error)) {
         throw error;
@@ -96,7 +116,7 @@ function prismaRepository(db: Db = prisma) {
 
       // PostgreSQL bloquea el INSERT hasta que la transacción ganadora termina,
       // así que cuando llega el error la fila ya está confirmada y visible.
-      const winner = await db.orm.public.User.include("pets")
+      const winner = await prisma.orm.public.User.include("pets")
         .where((user) => user.email.eq(input.email))
         .first();
 
@@ -108,7 +128,41 @@ function prismaRepository(db: Db = prisma) {
     }
   }
 
-  return { saveLostPetPhotos, findOrCreateUserByEmail };
+  /**
+   * Devuelve las fotos guardadas con embedding más parecidas a `embedding`,
+   * ordenadas de mayor a menor similitud coseno.
+   */
+  async fotosMasCercanas(embedding: number[]): Promise<FotoCercana[]> {
+    const vectorLiteral = `[${embedding.join(",")}]`;
+
+    const plan = prisma.raw.sql`
+        SELECT
+          "pet_id" AS "petId",
+          "id" AS "photoId",
+          "url",
+          1 - ("embedding" <=> ${vectorLiteral}::vector) AS "similarity"
+        FROM "photopet_lost"
+        WHERE "embedding" IS NOT NULL
+        ORDER BY "embedding" <=> ${vectorLiteral}::vector
+      `
+      .returnsRow({
+        petId: "pg/text@1",
+        photoId: "pg/text@1",
+        url: "pg/text@1",
+        similarity: "pg/float8@1",
+      })
+      .build();
+
+    return prisma.query(plan);
+  }
+
+  /** Datos públicos de las mascotas (sin el contacto del dueño) por sus ids. */
+  async findPetResumenByIds(petIds: string[]): Promise<PetResumen[]> {
+    return prisma.orm.public.PetLost.where((p) => p.id.in(petIds))
+      .include("photos", (photos) => photos.select("url"))
+      .select("id", "name", "color", "race")
+      .all();
+  }
 }
 
-export { prismaRepository };
+export const prismaRepository = new PrismaRepository();

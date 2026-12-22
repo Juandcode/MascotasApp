@@ -26,7 +26,7 @@ const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
 async function clearCache() {
-  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => {});
+  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => { });
 }
 
 async function createVisionModels() {

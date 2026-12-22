@@ -132,15 +132,18 @@ the same commands run locally in "Verification before delivery".
   normalizes the email to lowercase and resolves the display name; it delegates
   the Prisma access to the repository.
 - `src/server/express/repositories/prismaRepository.ts`: Prisma 8 data access
-  helpers (`findOrCreateUserByEmail`, `saveLostPetPhotos`). Accepts an optional
-  `Db` so callers can pass `context.db`; defaults to the singleton.
+  (`PrismaRepository` class exported as the `prismaRepository` singleton). It
+  imports the shared `prisma` client directly instead of receiving a `Db` by
+  constructor. It exposes `findOrCreateUserByEmail`, `saveLostPetPhotos`,
+  `fotosMasCercanas` and `findPetResumenByIds`.
   `findOrCreateUserByEmail` looks the row up by email and creates it only when
   missing, so an existing account is never modified (the stored name/lastName
   win over the token). It relies on the unique index `user_email_key`: when two
   calls insert at once, the loser receives SQLSTATE `23505` on that index and
   the repository returns the winning row instead of failing.
-  `saveLostPetPhotos` writes the pgvector `embedding` with `db.raw.sql` because
-  the column is `Unsupported("vector(768)")` in the contract.
+  `saveLostPetPhotos` and `fotosMasCercanas` write/read the pgvector `embedding`
+  with `prisma.raw.sql` because the column is `Unsupported("vector(768)")` in
+  the contract. All SQL/ORM queries for the search route live here.
 - `src/server/express/authMiddleware.ts`: Express middleware that populates
   `request.auth` (declared in `src/server/express/express.d.ts`).
 - `src/server/express/requireUserMiddleware.ts`: mounted on `/api/upload` after

@@ -8,16 +8,19 @@ const { createLostPetWithPhotos } = vi.hoisted(() => {
   return { createLostPetWithPhotos: vi.fn() };
 });
 
-vi.mock("../src/server/express/lostPets/createLostPetWithPhotos.ts", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("../src/server/express/lostPets/createLostPetWithPhotos.ts")
-    >();
+vi.mock(
+  "../src/server/express/routes/lostPets/createLostPetWithPhotos.ts",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../src/server/express/routes/lostPets/createLostPetWithPhotos.ts")
+      >();
 
-  return { ...actual, createLostPetWithPhotos };
-});
+    return { ...actual, createLostPetWithPhotos };
+  },
+);
 
-import { lostPetRouter } from "../src/server/express/lostPets/lostPetRouter.ts";
+import { lostPetRouter } from "../src/server/express/routes/lostPets/lostPetRouter.ts";
 
 const ownerId = "33333333-3333-4333-8333-333333333333";
 

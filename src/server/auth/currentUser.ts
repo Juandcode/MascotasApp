@@ -34,7 +34,7 @@ export async function requireCurrentUser(context: MyContext): Promise<User> {
 
   try {
     const profile = await resolveClerkProfile(auth);
-    return await findOrCreateUserFromProfile(profile, context.db);
+    return await findOrCreateUserFromProfile(profile);
   } catch (error) {
     if (error instanceof ClerkProfileError) {
       throw toGraphQLError(error.reason, error.message);

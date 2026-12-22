@@ -39,17 +39,17 @@ export type ImageUploadInput = {
 
 type ImageUploadResult =
   | {
-      ok: true;
-      status: 201;
-      body: {
-        photoId: string;
-        filename: string;
-        key: string;
-        url: string;
-        size: number;
-        mimetype: string;
-      };
-    }
+    ok: true;
+    status: 201;
+    body: {
+      photoId: string;
+      filename: string;
+      key: string;
+      url: string;
+      size: number;
+      mimetype: string;
+    };
+  }
   | ErrorResult;
 
 export type UploadedImageMetadata = {
@@ -85,9 +85,10 @@ function sniffImageMimeType(buffer: Buffer): string | undefined {
   return undefined;
 }
 
-function validateImageInput(
-  input: ImageUploadInput,
-): { ok: true; mimetype: string; extension: string } | { ok: false; error: string } {
+export function validateImageInput(input: {
+  buffer: Buffer;
+  mimetype: string;
+}): { ok: true; mimetype: string; extension: string } | { ok: false; error: string } {
   if (input.buffer.length === 0) {
     return { ok: false, error: "El archivo está vacío" };
   }
@@ -276,10 +277,10 @@ type AnalysisSummary = Pick<
 
 export type MultipleImageUploadResult =
   | {
-      ok: true;
-      status: 201;
-      body: { photos: StoredPhoto[]; skipped: SkippedPhoto[]; analysis: AnalysisSummary };
-    }
+    ok: true;
+    status: 201;
+    body: { photos: StoredPhoto[]; skipped: SkippedPhoto[]; analysis: AnalysisSummary };
+  }
   | ErrorResult;
 
 /** Foto ya analizada y subida a Tigris, pendiente de persistir en base de datos. */
@@ -290,14 +291,14 @@ export type PreparedPhoto = UploadedImageMetadata & {
 
 export type PrepareImagesUploadResult =
   | {
-      ok: true;
-      status: 201;
-      body: {
-        photos: PreparedPhoto[];
-        skipped: SkippedPhoto[];
-        analysis: AnalysisSummary;
-      };
-    }
+    ok: true;
+    status: 201;
+    body: {
+      photos: PreparedPhoto[];
+      skipped: SkippedPhoto[];
+      analysis: AnalysisSummary;
+    };
+  }
   | ErrorResult;
 
 export type PrepareImagesUploadInput = MultipleImageUploadInput & {
@@ -323,8 +324,8 @@ export async function prepareImagesUpload(
     const validation = validateImageInput({
       buffer: file.buffer,
       mimetype: file.mimetype,
-      idUser: input.idUser,
-      idPet: input.idPet,
+      //idUser: input.idUser,
+      //idPet: input.idPet,
     });
     if (!validation.ok) {
       logger.log(`[upload] rejected index=${index} reason=${validation.error}`);
@@ -365,8 +366,10 @@ export async function prepareImagesUpload(
       throw Errors.unprocessable("Las imágenes no contienen un animal");
     }
 
-    if (analysis.fotosDescartadas.length > 0)
+    if (analysis.fotosDescartadas.length > 0) {
+      console.log(analysis.fotosDescartadas);
       throw Errors.internal("Las imagenes no parecen ser de la misma mascota.");
+    }
 
     // Las fotos sin animal o de otra especie se omiten (no se guardan)
     const skipped: SkippedPhoto[] = analysis.fotosDescartadas.map((d) => ({

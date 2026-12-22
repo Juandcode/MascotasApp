@@ -14,7 +14,7 @@ vi.mock("../src/server/express/services/petLost.ts", async (importOriginal) => {
   return { ...actual, updatePetAppearance };
 });
 
-import { petRouter } from "../src/server/express/pets/petRouter.ts";
+import { petRouter } from "../src/server/express/routes/pets/petRouter.ts";
 
 const ownerId = "33333333-3333-4333-8333-333333333333";
 const petId = "22222222-2222-4222-8222-222222222222";

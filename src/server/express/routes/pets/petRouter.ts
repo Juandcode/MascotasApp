@@ -1,7 +1,7 @@
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
-import { logger } from "../../../helpers/logger.ts";
-import { updatePetAppearance } from "../services/petLost.ts";
+import { logger } from "../../../../helpers/logger.ts";
+import { updatePetAppearance } from "../../services/petLost.ts";
 
 /**
  * Actualiza la raza y el color de una mascota existente y marca su creación

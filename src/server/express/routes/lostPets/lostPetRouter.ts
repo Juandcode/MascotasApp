@@ -1,14 +1,14 @@
 import express, { type Request, type Response, type Router } from "express";
 import multer from "multer";
-import { MAX_FILE_SIZE_BYTES, UPLOAD_FIELD_MULTIPLE } from "../uploads/imageUpload.ts";
+import { MAX_FILE_SIZE_BYTES, UPLOAD_FIELD_MULTIPLE } from "../../uploads/imageUpload.ts";
 import {
   MAX_FILES_LOST_PET,
   MAX_REQUEST_SIZE_BYTES_LOST_PET,
   createLostPetWithPhotos,
 } from "./createLostPetWithPhotos.ts";
-import { normalizePetFields } from "../services/petLost.ts";
-import { limitContentLength, uploadErrorMiddleware } from "../uploads/middleware.ts";
-import { logger } from "../../../helpers/logger.ts";
+import { normalizePetFields } from "../../services/petLost.ts";
+import { limitContentLength, uploadErrorMiddleware } from "../../uploads/middleware.ts";
+import { logger } from "../../../../helpers/logger.ts";
 
 const uploadMultiple = multer({
   storage: multer.memoryStorage(),
