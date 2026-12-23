@@ -82,9 +82,14 @@ async function unloadActive() {
     activeInstance = null;
     await instance.dispose();
     await clearCache();
-    if (typeof Bun !== "undefined") {
-      Bun.gc(true);
-    }
+
+    const runtime = globalThis as typeof globalThis & {
+      Bun?: { gc?: (force?: boolean) => void };
+      gc?: () => void;
+    };
+    runtime.Bun?.gc?.(true);
+    runtime.gc?.();
+
     mem(`${key} liberado`);
   }
 }
