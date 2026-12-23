@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   env,
@@ -10,25 +11,45 @@ import {
   pipeline,
 } from "@huggingface/transformers";
 
-// Carpeta persistente: los modelos se descargan una sola vez
 const DIST_CACHE_DIR = path.resolve(process.cwd(), "dist/models-cache");
 const ROOT_CACHE_DIR = path.resolve(process.cwd(), "models-cache");
 
-const CACHE_DIR =
-  process.env.MODELS_DIR ?? (existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR);
+// Carpeta de solo lectura donde ya vienen modelos del build (si existe)
+const BUNDLED_MODELS_DIR = existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR;
+
+// Carpeta con permiso de escritura para guardar descargas nuevas sin EACCES
+function resolveWritableCacheDir(): string {
+  if (process.env.MODELS_DIR) {
+    mkdirSync(process.env.MODELS_DIR, { recursive: true });
+    return process.env.MODELS_DIR;
+  }
+
+  for (const dir of [BUNDLED_MODELS_DIR, path.join(os.tmpdir(), "models-cache")]) {
+    try {
+      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+      accessSync(dir, constants.W_OK);
+      return dir;
+    } catch {
+      // Sin permiso de escritura en este directorio; usa el siguiente
+    }
+  }
+
+  return path.join(os.tmpdir(), "models-cache");
+}
+
+const CACHE_DIR = resolveWritableCacheDir();
 
 env.useBrowserCache = false;
 env.useFSCache = true;
 env.cacheDir = CACHE_DIR;
-env.localModelPath = CACHE_DIR;
+env.localModelPath = BUNDLED_MODELS_DIR;
 env.allowLocalModels = true;
-// env.allowRemoteModels = false;
+env.allowRemoteModels = true;
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base"; // embeddings de 768
 
-// Opciones comunes para ahorrar memoria en onnxruntime-node
 const MODEL_OPTIONS = {
   dtype: "q8" as const,
   session_options: {
