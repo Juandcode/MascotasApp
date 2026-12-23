@@ -1,25 +1,18 @@
 name: CI
 
-# Solo integración continua: no despliega nada.
-# Se ejecuta al abrir un pull request hacia `main` y vuelve a correr cuando el PR
-# recibe nuevos commits o se reabre.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
+  push:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
   NODE_VERSION: "24"
-  # Dummy: `src/server/infrastructure/prisma.ts` lanza si falta DATABASE_URL al
-  # importarse. Los tests mockean Prisma/clerk/Tigris, así que no se conecta.
   DATABASE_URL: "postgresql://user:pass@localhost:5432/test"
 
 jobs:
@@ -31,7 +24,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # La versión de pnpm se toma de `packageManager` en package.json (12.21.0).
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
 
@@ -77,8 +69,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # `tsc` compila a dist/ y scripts/copy-sdl.mjs copia el SDL que lee el
-      # handler de Azure Functions.
       - name: Build
         run: pnpm build
 
@@ -94,11 +84,3 @@ jobs:
           name: dist
           path: dist/
           retention-days: 7
-  deploy:
-    needs: [quality, build]
-    permissions:
-      contents: read
-      id-token: write
-      pull-requests: write
-    uses: ./.github/workflows/prisma-deploy.yml
-    secrets: inherit
