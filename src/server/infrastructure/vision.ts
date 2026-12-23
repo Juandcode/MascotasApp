@@ -1,6 +1,4 @@
-import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import fs from "node:fs/promises";
 import {
   env,
   AutoModel,
@@ -11,44 +9,19 @@ import {
   pipeline,
 } from "@huggingface/transformers";
 
-const DIST_CACHE_DIR = path.resolve(process.cwd(), "dist/models-cache");
-const ROOT_CACHE_DIR = path.resolve(process.cwd(), "models-cache");
-
-// Carpeta de solo lectura donde ya vienen modelos del build (si existe)
-const BUNDLED_MODELS_DIR = existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR;
-
-// Carpeta con permiso de escritura para guardar descargas nuevas sin EACCES
-function resolveWritableCacheDir(): string {
-  if (process.env.MODELS_DIR) {
-    mkdirSync(process.env.MODELS_DIR, { recursive: true });
-    return process.env.MODELS_DIR;
-  }
-
-  for (const dir of [BUNDLED_MODELS_DIR, path.join(os.tmpdir(), "models-cache")]) {
-    try {
-      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      accessSync(dir, constants.W_OK);
-      return dir;
-    } catch {
-      // Sin permiso de escritura en este directorio; usa el siguiente
-    }
-  }
-
-  return path.join(os.tmpdir(), "models-cache");
-}
-
-const CACHE_DIR = resolveWritableCacheDir();
+const CACHE_DIR = "/tmp/transformers-cache";
 
 env.useBrowserCache = false;
 env.useFSCache = true;
 env.cacheDir = CACHE_DIR;
-env.localModelPath = BUNDLED_MODELS_DIR;
-env.allowLocalModels = true;
-env.allowRemoteModels = true;
+
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads = 1;
+}
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 const CLIP_ID = "Xenova/clip-vit-base-patch32";
-const DINOV2_MODEL_ID = "Xenova/dinov2-base"; // embeddings de 768
+const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
 const MODEL_OPTIONS = {
   dtype: "q8" as const,
@@ -64,6 +37,10 @@ const mem = (paso: string) => {
   process.stdout.write(`[mem] ${paso}: ${rss} MB\n`);
 };
 
+async function clearCache() {
+  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => {});
+}
+
 // Evita que dos llamadas abran dos sesiones ONNX al mismo tiempo
 let queue: Promise<unknown> = Promise.resolve();
 function runExclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -73,17 +50,20 @@ function runExclusive<T>(task: () => Promise<T>): Promise<T> {
 }
 
 type DetectorPipeline = Awaited<ReturnType<typeof pipeline<"object-detection">>>;
+type ClipTextCall = CLIPTextModelWithProjection["_call"];
+type ClipTextOutput = Awaited<ReturnType<ClipTextCall>>;
 
 async function createVisionModels() {
   mem("inicio");
 
-  // Procesadores y tokenizador ligeros
+  // Tokenizador y procesadores ligeros; limpia /tmp al terminar
   const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
   const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
   const dinoProcesador = await AutoProcessor.from_pretrained(DINOV2_MODEL_ID);
+  await clearCache();
   mem("procesadores listos");
 
-  // 1. Detector de objetos (conserva todas las sobrecargas con as DetectorPipeline)
+  // 1. Detector de objetos: descarga en /tmp, ejecuta, libera sesión ONNX y borra /tmp
   const detector = ((...args: Parameters<DetectorPipeline>) =>
     runExclusive(async () => {
       const model = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
@@ -92,22 +72,42 @@ async function createVisionModels() {
         return await model(...args);
       } finally {
         await model.dispose();
+        await clearCache();
         mem("detector liberado");
       }
     })) as DetectorPipeline;
 
-  // 2. CLIP texto
-  const clipTexto = (...args: Parameters<CLIPTextModelWithProjection["_call"]>) =>
-    runExclusive(async () => {
+  // 2. CLIP texto: cachea el vector de cada etiqueta por input_ids para no recargar en bucles
+  const textEmbedsCache = new Map<string, ClipTextOutput>();
+
+  const clipTexto = (async (...args: Parameters<ClipTextCall>) => {
+    const input = args[0] as { input_ids?: { data?: ArrayLike<number | bigint> } } | undefined;
+    const cacheKey = input?.input_ids?.data ? Array.from(input.input_ids.data).join(",") : null;
+
+    if (cacheKey && textEmbedsCache.has(cacheKey)) {
+      return textEmbedsCache.get(cacheKey)!;
+    }
+
+    return runExclusive(async () => {
+      if (cacheKey && textEmbedsCache.has(cacheKey)) {
+        return textEmbedsCache.get(cacheKey)!;
+      }
+
       const model = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
       mem("clip texto cargado");
       try {
-        return await model(...args);
+        const result = await model(...args);
+        if (cacheKey) {
+          textEmbedsCache.set(cacheKey, result);
+        }
+        return result;
       } finally {
         await model.dispose();
+        await clearCache();
         mem("clip texto liberado");
       }
     });
+  }) as ClipTextCall;
 
   // 3. CLIP visión
   const clipVision = (...args: Parameters<CLIPVisionModelWithProjection["_call"]>) =>
@@ -118,6 +118,7 @@ async function createVisionModels() {
         return await model(...args);
       } finally {
         await model.dispose();
+        await clearCache();
         mem("clip vision liberado");
       }
     });
@@ -133,6 +134,7 @@ async function createVisionModels() {
         return await model(...args);
       } finally {
         await model.dispose();
+        await clearCache();
         mem("dino liberado");
       }
     });
