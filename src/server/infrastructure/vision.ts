@@ -141,11 +141,22 @@ async function createVisionModels() {
   await clearCache();
   mem("procesadores listos");
 
-  // 1. Detector de objetos
+  // 1. Detector de objetos (baja resolución interna de 800/1333 a 320/512 para evitar pico OOM)
   const detector = ((...args: Parameters<DetectorPipeline>) =>
     withSingleModel(
       "detector",
-      () => pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS),
+      async () => {
+        const pipe = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
+        const imageProcessor = (
+          pipe.processor as unknown as {
+            image_processor?: { size?: { shortest_edge?: number; longest_edge?: number } };
+          }
+        )?.image_processor;
+        if (imageProcessor) {
+          imageProcessor.size = { shortest_edge: 320, longest_edge: 512 };
+        }
+        return pipe;
+      },
       (model) => model(...args),
     )) as DetectorPipeline;
 
