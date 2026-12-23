@@ -22,7 +22,7 @@ if (env.backends?.onnx?.wasm) {
 }
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
-const CLIP_ID = "Xenova/clip-vit-large-patch32";
+const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
 const MODEL_OPTIONS = {
