@@ -129,6 +129,23 @@ describe("lost pet Azure handler", () => {
     });
   });
 
+  it("propaga el error por foto en la respuesta de error", async () => {
+    createLostPetWithPhotos.mockResolvedValue({
+      ok: false,
+      status: 422,
+      error: "Foto 2: No se detectó ningún animal",
+      rolledBack: false,
+    });
+
+    const response = (await lostPetHandler(
+      lostPetRequest(buildForm()) as never,
+      context,
+    )) as HttpResponseInit;
+
+    expect(response.status).toBe(422);
+    expect(response.jsonBody).toEqual({ error: "Foto 2: No se detectó ningún animal" });
+  });
+
   it("rechaza con 400 sin llamar al servicio cuando no hay imágenes", async () => {
     const response = (await lostPetHandler(
       lostPetRequest(buildForm(0)) as never,

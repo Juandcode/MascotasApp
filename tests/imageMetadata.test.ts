@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { stripImageMetadata } from "../src/server/express/uploads/imageMetadata.ts";
+import { sanitizeImage, stripImageMetadata } from "../src/server/express/uploads/imageMetadata.ts";
+
+const HEIC_BYTES = readFileSync(new URL("./fixtures/sample.heic", import.meta.url));
 
 async function jpegWithExif(): Promise<Buffer> {
   return sharp({
@@ -45,6 +48,24 @@ describe("stripImageMetadata", () => {
     expect(metadata.format).toBe("png");
     expect(metadata.hasAlpha).toBe(true);
     expect(metadata.exif).toBeUndefined();
+  });
+
+  it("convierte HEIC a JPEG sin metadatos", async () => {
+    const output = await stripImageMetadata(HEIC_BYTES, "image/heic");
+    const metadata = await sharp(output).metadata();
+
+    expect(metadata.format).toBe("jpeg");
+    expect(metadata.width).toBe(1440);
+    expect(metadata.height).toBe(960);
+    expect(metadata.exif).toBeUndefined();
+  });
+
+  it("informa el formato final JPEG al sanitizar HEIC", async () => {
+    const sanitized = await sanitizeImage(HEIC_BYTES, "image/heic");
+
+    expect(sanitized.mimetype).toBe("image/jpeg");
+    expect(sanitized.extension).toBe(".jpg");
+    expect((await sharp(sanitized.buffer).metadata()).format).toBe("jpeg");
   });
 
   it("rechaza un formato no soportado sin intentar decodificarlo", async () => {

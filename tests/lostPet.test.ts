@@ -309,6 +309,26 @@ describe("createLostPetWithPhotos", () => {
     expect(deleteImage).not.toHaveBeenCalled();
   });
 
+  it("propaga el error por foto cuando la preparación falla por otro animal", async () => {
+    const { db, transaction } = createDb();
+    prepareImagesUpload.mockResolvedValue({
+      ok: false,
+      status: 422,
+      error: "Foto 2: No se detectó ningún animal",
+    });
+
+    const result = await run(db);
+
+    expect(result).toEqual({
+      ok: false,
+      status: 422,
+      error: "Foto 2: No se detectó ningún animal",
+      rolledBack: false,
+    });
+    expect(transaction).not.toHaveBeenCalled();
+    expect(deleteImage).not.toHaveBeenCalled();
+  });
+
   it("revierte la transacción y borra los objetos si falla la base de datos", async () => {
     const { db, transaction } = createDb({ transactionError: new Error("db down") });
 

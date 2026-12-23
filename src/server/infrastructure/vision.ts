@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+import { existsSync } from 'node:fs';
 import {
   env,
   AutoModel,
@@ -8,51 +8,73 @@ import {
   CLIPVisionModelWithProjection,
   pipeline,
 } from "@huggingface/transformers";
+import path from "path";
 
-const CACHE_DIR = "/tmp/transformers-cache";
+// Carpeta persistente: los modelos se descargan una sola vez
+const DIST_CACHE_DIR = path.resolve(process.cwd(), "dist/models-cache");
+const ROOT_CACHE_DIR = path.resolve(process.cwd(), "models-cache");
+console.log(ROOT_CACHE_DIR);
+const CACHE_DIR =
+  process.env.MODELS_DIR ??
+  (existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR);
 
 env.useBrowserCache = false;
 env.useFSCache = true;
 env.cacheDir = CACHE_DIR;
-
-// Limita los hilos de ONNX Runtime para no duplicar memoria en Bun
-if (env.backends?.onnx?.wasm) {
-  env.backends.onnx.wasm.numThreads = 1;
-}
+env.localModelPath = CACHE_DIR;
+env.allowLocalModels = true;
+env.allowRemoteModels = false;
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
-// Usamos base-patch32 (~150 MB en q8) en lugar de large-patch14 (~1.7 GB) para que quepa junto a DINOv2 en RAM
-const CLIP_ID = "Xenova/clip-vit-base-patch32";
-const DINOV2_MODEL_ID = "Xenova/dinov2-base";
+const CLIP_ID = "Xenova/clip-vit-large-patch14";
+const DINOV2_MODEL_ID = "Xenova/dinov2-base"; // embeddings de 768
 
-async function clearCache() {
-  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => {});
-}
+// Opciones comunes para ahorrar memoria en onnxruntime-node
+const MODEL_OPTIONS = {
+  dtype: "fp16" as const,
+  session_options: {
+    intraOpNumThreads: 1,
+    interOpNumThreads: 1,
+    enableCpuMemArena: false,
+  },
+};
+
+const mem = (paso: string) =>
+  console.log(paso, Math.round(process.memoryUsage().rss / 1e6), "MB");
 
 async function createVisionModels() {
-  // 1. Detector de objetos (~10 MB en q8)
-  const detector = await pipeline("object-detection", OBJECT_DETECTION_MODEL, {
-    dtype: "q8",
-  });
-  await clearCache();
+  mem("inicio");
 
-  // 2. CLIP texto y visión (~150 MB en q8)
+  // 1. Detector de objetos
+  const detector = await pipeline(
+    "object-detection",
+    OBJECT_DETECTION_MODEL,
+    MODEL_OPTIONS,
+  );
+  mem("detector");
+
+  // 2. CLIP texto y visión
   const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
-  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, {
-    dtype: "q8",
-  });
-  await clearCache();
+  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(
+    CLIP_ID,
+    MODEL_OPTIONS,
+  );
+  mem("clip texto");
 
   const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
-  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, { dtype: "q8" });
-  await clearCache();
+  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(
+    CLIP_ID,
+    MODEL_OPTIONS,
+  );
+  mem("clip vision");
 
-  // 3. DINOv2 (~90 MB en q8)
+  // 3. DINOv2
   const dinoProcesador = await AutoProcessor.from_pretrained(DINOV2_MODEL_ID);
-  const dinoModelo = await AutoModel.from_pretrained(DINOV2_MODEL_ID, {
-    dtype: "q8",
-  });
-  await clearCache();
+  const dinoModelo = await AutoModel.from_pretrained(
+    DINOV2_MODEL_ID,
+    MODEL_OPTIONS,
+  );
+  mem("dino");
 
   return {
     detector,

@@ -197,9 +197,11 @@ import.meta.url)`) and supplies the context factory `{ db: prisma, auth }`,
   `processImagesUpload()`.
 - `src/server/express/uploads/imageMetadata.ts`: re-encodes images with `sharp`
   to strip EXIF/XMP/GPS metadata and apply the EXIF orientation before the
-  upload is analyzed or stored.
+  upload is analyzed or stored. HEIC input is decoded with `heic-decode` and
+  re-encoded as JPEG (`image/jpeg`, `.jpg`) because the prebuilt `sharp` binary
+  cannot encode HEIC.
 - `src/server/express/uploads/imageUpload.ts`: shared upload validation
-  (JPEG/PNG/GIF/WebP up to 15 MB, magic bytes), metadata stripping, Tigris
+  (JPEG/PNG/GIF/WebP/HEIC up to 15 MB, magic bytes), metadata stripping, Tigris
   upload, and the `PhotoPetLost` insert. `prepareImagesUpload()` does the
   validation, analysis and Tigris upload without touching the database and
   returns the photos ready to persist; `processImagesUpload()` reuses it and

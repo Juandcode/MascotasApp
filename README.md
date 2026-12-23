@@ -609,8 +609,10 @@ on both the standalone Express server and the Azure Functions host.
   (`requireUserMiddleware` in Express, `authorizeUpload()` in Azure Functions).
   The owner is always `request.user.id`, never a client-supplied id.
 - Field name: `file` for `/single`; `files` for `/multiple` (up to 6 images).
-- Allowed image types: JPEG, PNG, GIF, and WebP. The declared MIME type must
-  match the file signature (magic bytes).
+- Allowed image types: JPEG, PNG, GIF, WebP, and HEIC. The declared MIME type
+  must match the file signature (magic bytes). HEIC is decoded and re-encoded as
+  JPEG (`.jpg`, `image/jpeg`) because the prebuilt `sharp` binary cannot encode
+  HEIC.
 - Maximum size: 15 MB (`15 * 1024 * 1024`).
 - Files are uploaded to the configured Tigris bucket with the key
   `uploads/<idUser>/<idPet>/<YYYY-MM-DD>_<uuid>.<ext>` using
@@ -621,8 +623,9 @@ on both the standalone Express server and the Azure Functions host.
 - If the database insert fails, the uploaded object is deleted from Tigris
   before returning `500`, so no orphan objects are left behind.
 - Before analyzing and storing, every image is re-encoded with `sharp` to strip
-  EXIF/XMP/GPS metadata (and apply the EXIF orientation). Only the sanitized
-  bytes are analyzed and uploaded.
+  EXIF/XMP/GPS metadata (and apply the EXIF orientation); HEIC images are decoded
+  with `heic-decode` and stored as JPEG. Only the sanitized bytes are analyzed
+  and uploaded.
 - Objects are uploaded with public access and a one-day `Cache-Control`
   (`public, max-age=86400`); the response includes the public `url`. The bucket
   itself must be public too: run `pnpm tigris:public` (or set the bucket access
