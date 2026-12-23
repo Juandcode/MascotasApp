@@ -1,4 +1,6 @@
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import {
   env,
   AutoModel,
@@ -29,6 +31,9 @@ const MODEL_OPTIONS = {
     intraOpNumThreads: 1,
     interOpNumThreads: 1,
     enableCpuMemArena: false,
+    enableMemPattern: false,
+    executionMode: "sequential" as const,
+    graphOptimizationLevel: "basic" as const,
   },
 };
 
@@ -36,7 +41,20 @@ const IDLE_UNLOAD_MS = 2_000;
 
 const mem = (paso: string) => {
   const rss = Math.round(process.memoryUsage().rss / 1e6);
-  process.stdout.write(`[mem] ${paso}: ${rss} MB\n`);
+  const total = Math.round(os.totalmem() / 1e6);
+  let avail = Math.round(os.freemem() / 1e6);
+
+  try {
+    const info = fsSync.readFileSync("/proc/meminfo", "utf8");
+    const match = info.match(/^MemAvailable:\s+(\d+)\s+kB$/m);
+    if (match) {
+      avail = Math.round(Number(match[1]) / 1000);
+    }
+  } catch {
+    // Usa os.freemem() si /proc/meminfo no está disponible
+  }
+
+  process.stdout.write(`[mem] ${paso}: rss=${rss} MB | avail=${avail} MB / total=${total} MB\n`);
 };
 
 async function clearCache() {
@@ -64,6 +82,9 @@ async function unloadActive() {
     activeInstance = null;
     await instance.dispose();
     await clearCache();
+    if (typeof Bun !== "undefined") {
+      Bun.gc(true);
+    }
     mem(`${key} liberado`);
   }
 }
@@ -123,7 +144,7 @@ async function createVisionModels() {
       (model) => model(...args),
     )) as DetectorPipeline;
 
-  // 2. CLIP texto (reutiliza la sesión en el bucle de 37 etiquetas y cachea cada resultado)
+  // 2. CLIP texto (reutiliza la sesión en el bucle de etiquetas y cachea cada resultado)
   const textEmbedsCache = new Map<string, ClipTextOutput>();
 
   const clipTexto = (async (...args: Parameters<ClipTextCall>) => {
