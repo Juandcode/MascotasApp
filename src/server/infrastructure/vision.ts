@@ -13,7 +13,7 @@ import path from "path";
 // Carpeta persistente: los modelos se descargan una sola vez
 const DIST_CACHE_DIR = path.resolve(process.cwd(), "dist/models-cache");
 const ROOT_CACHE_DIR = path.resolve(process.cwd(), "models-cache");
-console.log(ROOT_CACHE_DIR);
+
 const CACHE_DIR =
   process.env.MODELS_DIR ??
   (existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR);
