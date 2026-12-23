@@ -22,7 +22,7 @@ env.useFSCache = true;
 env.cacheDir = CACHE_DIR;
 env.localModelPath = CACHE_DIR;
 env.allowLocalModels = true;
-env.allowRemoteModels = false;
+//env.allowRemoteModels = false;
 
 const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 const CLIP_ID = "Xenova/clip-vit-large-patch14";
@@ -30,7 +30,7 @@ const DINOV2_MODEL_ID = "Xenova/dinov2-base"; // embeddings de 768
 
 // Opciones comunes para ahorrar memoria en onnxruntime-node
 const MODEL_OPTIONS = {
-  dtype: "fp16" as const,
+  dtype: "q8" as const,
   session_options: {
     intraOpNumThreads: 1,
     interOpNumThreads: 1,
