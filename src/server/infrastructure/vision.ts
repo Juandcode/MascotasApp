@@ -45,7 +45,7 @@ const mem = (paso: string) => {
 let queue: Promise<unknown> = Promise.resolve();
 function runExclusive<T>(task: () => Promise<T>): Promise<T> {
   const next = queue.then(task, task);
-  queue = next.catch(() => { });
+  queue = next.catch(() => {});
   return next;
 }
 
@@ -59,7 +59,9 @@ async function createVisionModels() {
   mem("procesadores listos");
 
   // 1. Detector: carga, ejecuta y libera RAM
-  const detector = (...args: Parameters<Awaited<ReturnType<typeof pipeline<"object-detection">>>>) =>
+  const detector = (
+    ...args: Parameters<Awaited<ReturnType<typeof pipeline<"object-detection">>>>
+  ) =>
     runExclusive(async () => {
       const model = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
       mem("detector cargado");
@@ -98,7 +100,9 @@ async function createVisionModels() {
     });
 
   // 4. DINOv2: carga, ejecuta y libera RAM
-  const dinoModelo = (...args: Parameters<Awaited<ReturnType<typeof AutoModel.from_pretrained>>["_call"]>) =>
+  const dinoModelo = (
+    ...args: Parameters<Awaited<ReturnType<typeof AutoModel.from_pretrained>>["_call"]>
+  ) =>
     runExclusive(async () => {
       const model = await AutoModel.from_pretrained(DINOV2_MODEL_ID, MODEL_OPTIONS);
       mem("dino cargado");

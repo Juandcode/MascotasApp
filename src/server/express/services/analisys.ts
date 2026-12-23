@@ -135,19 +135,19 @@ const frasesPerro = (r: string): string[] =>
   r === ETIQUETA_MESTIZO_PERRO
     ? [`a photo of a ${r}`, `a photo of a ${r}.`, `a close-up photo of a ${r}`]
     : [
-      `a photo of a ${r}, a breed of dog.`,
-      `a photo of a ${r} dog.`,
-      `a close-up photo of a ${r}.`,
-    ];
+        `a photo of a ${r}, a breed of dog.`,
+        `a photo of a ${r} dog.`,
+        `a close-up photo of a ${r}.`,
+      ];
 
 const frasesGato = (r: string): string[] =>
   r === ETIQUETA_MESTIZO_GATO
     ? [`a photo of a ${r}`, `a photo of a ${r}.`, `a close-up photo of a ${r}`]
     : [
-      `a photo of a ${r} cat.`,
-      `a photo of a ${r}, a breed of cat.`,
-      `a close-up photo of a ${r} cat.`,
-    ];
+        `a photo of a ${r} cat.`,
+        `a photo of a ${r}, a breed of cat.`,
+        `a close-up photo of a ${r} cat.`,
+      ];
 
 async function construirClasificadores(models: VisionModels): Promise<Clasificadores> {
   const etiquetasPerro = [...RAZAS_PERRO, ETIQUETA_MESTIZO_PERRO];
