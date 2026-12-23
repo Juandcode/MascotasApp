@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync } from "node:fs";
 import {
   env,
   AutoModel,
@@ -15,8 +15,7 @@ const DIST_CACHE_DIR = path.resolve(process.cwd(), "dist/models-cache");
 const ROOT_CACHE_DIR = path.resolve(process.cwd(), "models-cache");
 
 const CACHE_DIR =
-  process.env.MODELS_DIR ??
-  (existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR);
+  process.env.MODELS_DIR ?? (existsSync(DIST_CACHE_DIR) ? DIST_CACHE_DIR : ROOT_CACHE_DIR);
 
 env.useBrowserCache = false;
 env.useFSCache = true;
@@ -39,41 +38,27 @@ const MODEL_OPTIONS = {
   },
 };
 
-const mem = (paso: string) =>
-  console.log(paso, Math.round(process.memoryUsage().rss / 1e6), "MB");
+const mem = (paso: string) => console.log(paso, Math.round(process.memoryUsage().rss / 1e6), "MB");
 
 async function createVisionModels() {
   mem("inicio");
 
   // 1. Detector de objetos
-  const detector = await pipeline(
-    "object-detection",
-    OBJECT_DETECTION_MODEL,
-    MODEL_OPTIONS,
-  );
+  const detector = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
   mem("detector");
 
   // 2. CLIP texto y visión
   const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
-  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(
-    CLIP_ID,
-    MODEL_OPTIONS,
-  );
+  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
   mem("clip texto");
 
   const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
-  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(
-    CLIP_ID,
-    MODEL_OPTIONS,
-  );
+  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
   mem("clip vision");
 
   // 3. DINOv2
   const dinoProcesador = await AutoProcessor.from_pretrained(DINOV2_MODEL_ID);
-  const dinoModelo = await AutoModel.from_pretrained(
-    DINOV2_MODEL_ID,
-    MODEL_OPTIONS,
-  );
+  const dinoModelo = await AutoModel.from_pretrained(DINOV2_MODEL_ID, MODEL_OPTIONS);
   mem("dino");
 
   return {
