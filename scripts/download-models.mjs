@@ -2,64 +2,66 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { S3Client, ListObjectsV2Command, GetObjectCommand } from "@aws-sdk/client-s3";
+import { list, get } from "@tigrisdata/storage";
 
 const MODELS_DIR = path.resolve(process.cwd(), "models-cache");
 const KEY_PREFIX = "models-cache/";
 
-const bucket = process.env.S3_BUCKET;
-const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
-
-if (!bucket || !accessKeyId || !secretAccessKey) {
-  throw new Error("Faltan S3_BUCKET, S3_ACCESS_KEY_ID o S3_SECRET_ACCESS_KEY en el entorno.");
+function requiredEnv(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is not defined`);
+  }
+  return value;
 }
 
-const s3 = new S3Client({
-  region: "auto",
-  endpoint: process.env.S3_ENDPOINT || "https://storage.dev",
-  credentials: { accessKeyId, secretAccessKey },
-});
+const config = {
+  bucket: requiredEnv("S3_BUCKET"),
+  accessKeyId: requiredEnv("S3_ACCESS_KEY_ID"),
+  secretAccessKey: requiredEnv("S3_SECRET_ACCESS_KEY"),
+  endpoint: process.env.S3_ENDPOINT || "https://t3.storage.dev",
+};
 
-let continuationToken;
+let paginationToken;
 let downloaded = 0;
 
 do {
-  const listed = await s3.send(
-    new ListObjectsV2Command({
-      Bucket: bucket,
-      Prefix: KEY_PREFIX,
-      ContinuationToken: continuationToken,
-    }),
-  );
+  const listed = await list({
+    prefix: KEY_PREFIX,
+    ...(paginationToken ? { paginationToken } : {}),
+    config,
+  });
 
-  for (const obj of listed.Contents ?? []) {
-    if (!obj.Key || obj.Key.endsWith("/")) continue;
+  if (listed.error) {
+    throw new Error(`No se pudo listar Tigris: ${listed.error.message}`);
+  }
 
-    const relPath = obj.Key.slice(KEY_PREFIX.length);
+  for (const item of listed.data?.items ?? []) {
+    if (!item.name || item.name.endsWith("/")) continue;
+
+    const relPath = item.name.slice(KEY_PREFIX.length);
     const target = path.join(MODELS_DIR, relPath);
     if (fs.existsSync(target)) continue;
 
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const tempFile = `${target}.part`;
 
-    const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: obj.Key }));
-    if (!res.Body) {
-      throw new Error(`Respuesta vacía en Tigris para ${obj.Key}`);
+    const fileResult = await get(item.name, "stream", { config });
+    if (fileResult.error || !fileResult.data) {
+      throw new Error(
+        `No se pudo descargar ${item.name}: ${fileResult.error?.message ?? "respuesta vacía"}`,
+      );
     }
 
-    await pipeline(
-      Readable.fromWeb(res.Body.transformToWebStream()),
-      fs.createWriteStream(tempFile),
-    );
+    await pipeline(Readable.fromWeb(fileResult.data), fs.createWriteStream(tempFile));
     fs.renameSync(tempFile, target);
     downloaded += 1;
     console.log(`Descargado: ${relPath}`);
   }
 
-  continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
-} while (continuationToken);
+  paginationToken = listed.data?.hasMore ? listed.data.paginationToken : undefined;
+} while (paginationToken);
 
 if (downloaded === 0 && !fs.existsSync(MODELS_DIR)) {
-  throw new Error(`No se encontraron archivos bajo s3://${bucket}/${KEY_PREFIX}`);
+  throw new Error(`No se encontraron archivos bajo ${config.bucket}/${KEY_PREFIX}`);
 }
