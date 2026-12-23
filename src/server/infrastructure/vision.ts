@@ -32,6 +32,8 @@ const MODEL_OPTIONS = {
   },
 };
 
+const IDLE_UNLOAD_MS = 2_000;
+
 const mem = (paso: string) => {
   const rss = Math.round(process.memoryUsage().rss / 1e6);
   process.stdout.write(`[mem] ${paso}: ${rss} MB\n`);
@@ -41,10 +43,60 @@ async function clearCache() {
   await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => {});
 }
 
-// Evita que dos llamadas abran dos sesiones ONNX al mismo tiempo
+// Garantiza que solo exista 1 modelo ONNX abierto a la vez y lo reutiliza en bucles seguidos
+type ModelKey = "detector" | "clipTexto" | "clipVision" | "dino";
+type DisposableModel = { dispose: () => Promise<unknown> };
+
+let activeKey: ModelKey | null = null;
+let activeInstance: DisposableModel | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
-function runExclusive<T>(task: () => Promise<T>): Promise<T> {
-  const next = queue.then(task, task);
+
+async function unloadActive() {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+  if (activeInstance) {
+    const key = activeKey;
+    const instance = activeInstance;
+    activeKey = null;
+    activeInstance = null;
+    await instance.dispose();
+    await clearCache();
+    mem(`${key} liberado`);
+  }
+}
+
+function withSingleModel<M extends DisposableModel, R>(
+  key: ModelKey,
+  loader: () => Promise<M>,
+  fn: (model: M) => Promise<R>,
+): Promise<R> {
+  const next = queue.then(async () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+
+    if (activeKey !== key || !activeInstance) {
+      await unloadActive();
+      const loaded = await loader();
+      activeKey = key;
+      activeInstance = loaded;
+      mem(`${key} cargado`);
+    }
+
+    try {
+      return await fn(activeInstance as M);
+    } finally {
+      idleTimer = setTimeout(() => {
+        const cleanup = queue.then(unloadActive, unloadActive);
+        queue = cleanup.catch(() => {});
+      }, IDLE_UNLOAD_MS);
+    }
+  });
+
   queue = next.catch(() => {});
   return next;
 }
@@ -63,21 +115,15 @@ async function createVisionModels() {
   await clearCache();
   mem("procesadores listos");
 
-  // 1. Detector de objetos: descarga en /tmp, ejecuta, libera sesión ONNX y borra /tmp
+  // 1. Detector de objetos
   const detector = ((...args: Parameters<DetectorPipeline>) =>
-    runExclusive(async () => {
-      const model = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
-      mem("detector cargado");
-      try {
-        return await model(...args);
-      } finally {
-        await model.dispose();
-        await clearCache();
-        mem("detector liberado");
-      }
-    })) as DetectorPipeline;
+    withSingleModel(
+      "detector",
+      () => pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS),
+      (model) => model(...args),
+    )) as DetectorPipeline;
 
-  // 2. CLIP texto: cachea el vector de cada etiqueta por input_ids para no recargar en bucles
+  // 2. CLIP texto (reutiliza la sesión en el bucle de 37 etiquetas y cachea cada resultado)
   const textEmbedsCache = new Map<string, ClipTextOutput>();
 
   const clipTexto = (async (...args: Parameters<ClipTextCall>) => {
@@ -88,56 +134,39 @@ async function createVisionModels() {
       return textEmbedsCache.get(cacheKey)!;
     }
 
-    return runExclusive(async () => {
-      if (cacheKey && textEmbedsCache.has(cacheKey)) {
-        return textEmbedsCache.get(cacheKey)!;
-      }
-
-      const model = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
-      mem("clip texto cargado");
-      try {
+    return withSingleModel(
+      "clipTexto",
+      () => CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS),
+      async (model) => {
+        if (cacheKey && textEmbedsCache.has(cacheKey)) {
+          return textEmbedsCache.get(cacheKey)!;
+        }
         const result = await model(...args);
         if (cacheKey) {
           textEmbedsCache.set(cacheKey, result);
         }
         return result;
-      } finally {
-        await model.dispose();
-        await clearCache();
-        mem("clip texto liberado");
-      }
-    });
+      },
+    );
   }) as ClipTextCall;
 
   // 3. CLIP visión
   const clipVision = (...args: Parameters<CLIPVisionModelWithProjection["_call"]>) =>
-    runExclusive(async () => {
-      const model = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
-      mem("clip vision cargado");
-      try {
-        return await model(...args);
-      } finally {
-        await model.dispose();
-        await clearCache();
-        mem("clip vision liberado");
-      }
-    });
+    withSingleModel(
+      "clipVision",
+      () => CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS),
+      (model) => model(...args),
+    );
 
   // 4. DINOv2
   const dinoModelo = (
     ...args: Parameters<Awaited<ReturnType<typeof AutoModel.from_pretrained>>["_call"]>
   ) =>
-    runExclusive(async () => {
-      const model = await AutoModel.from_pretrained(DINOV2_MODEL_ID, MODEL_OPTIONS);
-      mem("dino cargado");
-      try {
-        return await model(...args);
-      } finally {
-        await model.dispose();
-        await clearCache();
-        mem("dino liberado");
-      }
-    });
+    withSingleModel(
+      "dino",
+      () => AutoModel.from_pretrained(DINOV2_MODEL_ID, MODEL_OPTIONS),
+      (model) => model(...args),
+    );
 
   return {
     detector,
