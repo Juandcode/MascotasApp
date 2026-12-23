@@ -10,7 +10,6 @@ import {
   pipeline,
 } from "@huggingface/transformers";
 
-// Carpeta persistente: los modelos se descargan una sola vez
 const DIST_CACHE_DIR = path.resolve(process.cwd(), "dist/models-cache");
 const ROOT_CACHE_DIR = path.resolve(process.cwd(), "models-cache");
 
@@ -28,7 +27,6 @@ const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base"; // embeddings de 768
 
-// Opciones comunes para ahorrar memoria en onnxruntime-node
 const MODEL_OPTIONS = {
   dtype: "q8" as const,
   session_options: {
@@ -38,89 +36,88 @@ const MODEL_OPTIONS = {
   },
 };
 
-export function logMem(paso: string) {
+const mem = (paso: string) => {
   const rss = Math.round(process.memoryUsage().rss / 1e6);
   process.stdout.write(`[mem] ${paso}: ${rss} MB\n`);
-}
+};
 
-export async function withDetector<T>(
-  fn: (detector: Awaited<ReturnType<typeof pipeline<"object-detection">>>) => Promise<T>,
-): Promise<T> {
-  logMem("antes detector");
-  const detector = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
-  logMem("detector cargado");
-  try {
-    return await fn(detector);
-  } finally {
-    await detector.dispose();
-    logMem("detector liberado");
-  }
-}
-
-export async function withClip<T>(
-  fn: (clip: {
-    tokenizer: Awaited<ReturnType<typeof AutoTokenizer.from_pretrained>>;
-    clipTexto: CLIPTextModelWithProjection;
-    clipVisionProcesador: Awaited<ReturnType<typeof AutoProcessor.from_pretrained>>;
-    clipVision: CLIPVisionModelWithProjection;
-  }) => Promise<T>,
-): Promise<T> {
-  logMem("antes clip");
-  const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
-  const clipTexto = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
-  const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
-  const clipVision = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
-  logMem("clip cargado");
-  try {
-    return await fn({ tokenizer, clipTexto, clipVisionProcesador, clipVision });
-  } finally {
-    await Promise.all([clipTexto.dispose(), clipVision.dispose()]);
-    logMem("clip liberado");
-  }
-}
-
-export async function withDino<T>(
-  fn: (dino: {
-    dinoProcesador: Awaited<ReturnType<typeof AutoProcessor.from_pretrained>>;
-    dinoModelo: Awaited<ReturnType<typeof AutoModel.from_pretrained>>;
-  }) => Promise<T>,
-): Promise<T> {
-  logMem("antes dino");
-  const dinoProcesador = await AutoProcessor.from_pretrained(DINOV2_MODEL_ID);
-  const dinoModelo = await AutoModel.from_pretrained(DINOV2_MODEL_ID, MODEL_OPTIONS);
-  logMem("dino cargado");
-  try {
-    return await fn({ dinoProcesador, dinoModelo });
-  } finally {
-    await dinoModelo.dispose();
-    logMem("dino liberado");
-  }
+// Evita que dos llamadas abran dos sesiones ONNX al mismo tiempo
+let queue: Promise<unknown> = Promise.resolve();
+function runExclusive<T>(task: () => Promise<T>): Promise<T> {
+  const next = queue.then(task, task);
+  queue = next.catch(() => { });
+  return next;
 }
 
 async function createVisionModels() {
-  logMem("inicio");
+  mem("inicio");
 
-  // 1. Verifica/descarga yolos-tiny y libera RAM
-  await withDetector(async () => {
-    logMem("detector ok en caché");
-  });
+  // Tokenizador y procesadores pesan muy poco; se pueden conservar en memoria
+  const tokenizer = await AutoTokenizer.from_pretrained(CLIP_ID);
+  const clipVisionProcesador = await AutoProcessor.from_pretrained(CLIP_ID);
+  const dinoProcesador = await AutoProcessor.from_pretrained(DINOV2_MODEL_ID);
+  mem("procesadores listos");
 
-  // 2. Verifica/descarga CLIP y libera RAM
-  await withClip(async () => {
-    logMem("clip ok en caché");
-  });
+  // 1. Detector: carga, ejecuta y libera RAM
+  const detector = (...args: Parameters<Awaited<ReturnType<typeof pipeline<"object-detection">>>>) =>
+    runExclusive(async () => {
+      const model = await pipeline("object-detection", OBJECT_DETECTION_MODEL, MODEL_OPTIONS);
+      mem("detector cargado");
+      try {
+        return await model(...args);
+      } finally {
+        await model.dispose();
+        mem("detector liberado");
+      }
+    });
 
-  // 3. Verifica/descarga DINOv2 y libera RAM
-  await withDino(async () => {
-    logMem("dino ok en caché");
-  });
+  // 2. CLIP texto: carga, ejecuta y libera RAM
+  const clipTexto = (...args: Parameters<CLIPTextModelWithProjection["_call"]>) =>
+    runExclusive(async () => {
+      const model = await CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
+      mem("clip texto cargado");
+      try {
+        return await model(...args);
+      } finally {
+        await model.dispose();
+        mem("clip texto liberado");
+      }
+    });
 
-  logMem("todos verificados y liberados");
+  // 3. CLIP visión: carga, ejecuta y libera RAM
+  const clipVision = (...args: Parameters<CLIPVisionModelWithProjection["_call"]>) =>
+    runExclusive(async () => {
+      const model = await CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS);
+      mem("clip vision cargado");
+      try {
+        return await model(...args);
+      } finally {
+        await model.dispose();
+        mem("clip vision liberado");
+      }
+    });
+
+  // 4. DINOv2: carga, ejecuta y libera RAM
+  const dinoModelo = (...args: Parameters<Awaited<ReturnType<typeof AutoModel.from_pretrained>>["_call"]>) =>
+    runExclusive(async () => {
+      const model = await AutoModel.from_pretrained(DINOV2_MODEL_ID, MODEL_OPTIONS);
+      mem("dino cargado");
+      try {
+        return await model(...args);
+      } finally {
+        await model.dispose();
+        mem("dino liberado");
+      }
+    });
 
   return {
-    withDetector,
-    withClip,
-    withDino,
+    detector,
+    tokenizer,
+    clipTexto,
+    clipVisionProcesador,
+    clipVision,
+    dinoProcesador,
+    dinoModelo,
   };
 }
 
