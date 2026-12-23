@@ -58,7 +58,7 @@ const mem = (paso: string) => {
 };
 
 async function clearCache() {
-  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => { });
+  await fs.rm(CACHE_DIR, { recursive: true, force: true }).catch(() => {});
 }
 
 // Garantiza que solo exista 1 modelo ONNX abierto a la vez y lo reutiliza en bucles seguidos
@@ -118,12 +118,12 @@ function withSingleModel<M extends DisposableModel, R>(
     } finally {
       idleTimer = setTimeout(() => {
         const cleanup = queue.then(unloadActive, unloadActive);
-        queue = cleanup.catch(() => { });
+        queue = cleanup.catch(() => {});
       }, IDLE_UNLOAD_MS);
     }
   });
 
-  queue = next.catch(() => { });
+  queue = next.catch(() => {});
   return next;
 }
 
