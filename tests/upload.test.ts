@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import type { HttpResponseInit } from "@azure/functions";
 import { GraphQLError } from "graphql";
 import express from "express";
@@ -85,6 +86,7 @@ const PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
 );
+const HEIC_BYTES = readFileSync(new URL("./fixtures/sample.heic", import.meta.url));
 const USER_ID = "8f1f0b18-6b33-4a1e-9b23-7a9f1a0f0f0f";
 const PET_ID = "1b7c2d34-5e6f-4a8b-9c0d-1e2f3a4b5c6d";
 
@@ -335,6 +337,73 @@ describe("upload handler", () => {
     expect(put).toHaveBeenCalledTimes(2);
   });
 
+  it("devuelve en el error las fotos descartadas con su posición", async () => {
+    analizarFotos.mockResolvedValueOnce({
+      esAnimal: true,
+      tipo: "perro",
+      confianzaTipo: 0.9,
+      fotosAnalizadas: 3,
+      fotosDescartadas: [
+        { indice: 0, motivo: "No se detectó ningún animal" },
+        {
+          indice: 2,
+          motivo: "No parece ser el mismo animal que las demás fotos",
+          similitud: 0.21,
+        },
+      ],
+      porFoto: [],
+    });
+
+    const result = await prepareImagesUpload({
+      files: [
+        { buffer: PNG_BYTES, mimetype: "image/png" },
+        { buffer: PNG_BYTES, mimetype: "image/png" },
+        { buffer: PNG_BYTES, mimetype: "image/png" },
+      ],
+      idUser: USER_ID,
+      idPet: PET_ID,
+      checkExistingPhotos: false,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 422,
+      error:
+        "Foto 1: No se detectó ningún animal\n" +
+        "Foto 3: No parece ser el mismo animal que las demás fotos",
+    });
+    expect(put).not.toHaveBeenCalled();
+    expect(createPhotoLostPet).not.toHaveBeenCalled();
+  });
+
+  it("responde 422 con el error por foto descartada sin propiedad skipped", async () => {
+    analizarFotos.mockResolvedValueOnce({
+      esAnimal: true,
+      tipo: "perro",
+      confianzaTipo: 0.9,
+      fotosAnalizadas: 2,
+      fotosDescartadas: [{ indice: 1, motivo: "No se detectó ningún animal" }],
+      porFoto: [],
+    });
+
+    const form = new FormData();
+    form.append("files", new File([PNG_BYTES], "uno.png", { type: "image/png" }));
+    form.append("files", new File([PNG_BYTES], "dos.png", { type: "image/png" }));
+    const request = Object.assign(
+      new Request(`http://localhost/api/upload/${PET_ID}/multiple`, {
+        method: "POST",
+        body: form,
+      }),
+      { params: { idPet: PET_ID } },
+    );
+
+    const response = (await uploadMultipleHandler(request as never, context)) as HttpResponseInit;
+
+    expect(response.status).toBe(422);
+    expect(response.jsonBody).toEqual({ error: "Foto 2: No se detectó ningún animal" });
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("prepara y sube fotos sin tocar la base de datos ni comparar con fotos previas", async () => {
     const result = await prepareImagesUpload({
       files: [
@@ -380,6 +449,33 @@ describe("upload handler", () => {
 
     expect(stored.format).toBe("jpeg");
     expect(stored.exif).toBeUndefined();
+  });
+
+  it("sube una imagen HEIC convirtiéndola a JPEG sin metadatos", async () => {
+    const file = new File([HEIC_BYTES], "mascota.heic", { type: "image/heic" });
+
+    const response = (await uploadHandler(
+      uploadRequest(file) as never,
+      context,
+    )) as HttpResponseInit;
+    const body = response.jsonBody as UploadResponse;
+
+    expect(response.status).toBe(201);
+    expect(body.filename).toMatch(/^\d{4}-\d{2}-\d{2}_[0-9a-f-]{36}\.jpg$/);
+    expect(body.mimetype).toBe("image/jpeg");
+    expect(body.key).toBe(`uploads/${USER_ID}/${PET_ID}/${body.filename}`);
+    expect(put).toHaveBeenCalledTimes(1);
+
+    const [, uploadedBuffer, options] = put.mock.calls[0] ?? [];
+    expect(Buffer.isBuffer(uploadedBuffer)).toBe(true);
+    const stored = await sharp(uploadedBuffer as Buffer).metadata();
+    expect(stored.format).toBe("jpeg");
+    expect(stored.exif).toBeUndefined();
+    expect(options).toMatchObject({
+      access: "public",
+      contentType: "image/jpeg",
+    });
+    expect(analizarFoto).toHaveBeenCalledWith(expect.any(Blob), { conEmbedding: true });
   });
 
   it("sube una imagen válida por el servidor standalone", async () => {

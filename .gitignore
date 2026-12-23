@@ -4,3 +4,4 @@ dist/
 local.settings.json
 src/generated/prisma/
 .prisma/
+models-cache/

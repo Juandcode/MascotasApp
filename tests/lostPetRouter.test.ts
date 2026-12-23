@@ -167,6 +167,25 @@ describe("lostPetRouter", () => {
     });
   });
 
+  it("propaga el error por foto en la respuesta de error", async () => {
+    createLostPetWithPhotos.mockResolvedValue({
+      ok: false,
+      status: 422,
+      error: "Foto 2: No se detectó ningún animal",
+      rolledBack: false,
+    });
+
+    const response = await fetch(`${baseUrl}/api/pets/lost`, {
+      method: "POST",
+      body: buildForm(fields, 2),
+    });
+
+    expect(response.status).toBe(422);
+    await expect(response.json()).resolves.toEqual({
+      error: "Foto 2: No se detectó ningún animal",
+    });
+  });
+
   it("responde 401 cuando no hay usuario en la request", async () => {
     const anonymous = await start(null);
 
