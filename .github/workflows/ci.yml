@@ -94,3 +94,11 @@ jobs:
           name: dist
           path: dist/
           retention-days: 7
+  deploy:
+    needs: [quality, build]
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    uses: ./.github/workflows/prisma-deploy.yml
+    secrets: inherit

@@ -1,13 +1,11 @@
 name: prisma-deploy
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: prisma-deploy-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  group: prisma-deploy-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -17,14 +15,11 @@ permissions:
 
 jobs:
   deploy:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          ref: ${{ github.head_ref || github.ref_name }}
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -40,7 +35,7 @@ jobs:
           S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
           S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
           S3_BUCKET: ${{ secrets.S3_BUCKET }}
-          S3_ENDPOINT: ${{ vars.S3_ENDPOINT || 'https://storage.dev' }}
+          S3_ENDPOINT: ${{ vars.S3_ENDPOINT || 'https://t3.storage.dev' }}
         run: node scripts/download-models.mjs
       - uses: prisma/cloud-deploy-action@v1
         with:
