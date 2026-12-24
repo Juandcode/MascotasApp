@@ -25,16 +25,25 @@ const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
+const BASE_SESSION_OPTIONS = {
+  intraOpNumThreads: 1,
+  interOpNumThreads: 1,
+  enableCpuMemArena: false,
+  enableMemPattern: false,
+  executionMode: "sequential" as const,
+  graphOptimizationLevel: "basic" as const,
+};
+
+// Mantiene detector y DINOv2 en q8 para no alterar los vectores de 768 dimensiones en pgvector
 const MODEL_OPTIONS = {
   dtype: "q8" as const,
-  session_options: {
-    intraOpNumThreads: 1,
-    interOpNumThreads: 1,
-    enableCpuMemArena: false,
-    enableMemPattern: false,
-    executionMode: "sequential" as const,
-    graphOptimizationLevel: "basic" as const,
-  },
+  session_options: BASE_SESSION_OPTIONS,
+};
+
+// CLIP solo clasifica/valida etiquetas; q4 recorta RAM sin afectar el ranking de DINOv2
+const CLIP_OPTIONS = {
+  dtype: "q4" as const,
+  session_options: BASE_SESSION_OPTIONS,
 };
 
 const IDLE_UNLOAD_MS = 2_000;
@@ -108,6 +117,7 @@ function withSingleModel<M extends DisposableModel, R>(
     if (activeKey !== key || !activeInstance) {
       await unloadActive();
       const loaded = await loader();
+      await clearCache(); // Libera el archivo .onnx de tmpfs antes de inferir
       activeKey = key;
       activeInstance = loaded;
       mem(`${key} cargado`);
@@ -173,7 +183,7 @@ async function createVisionModels() {
 
     return withSingleModel(
       "clipTexto",
-      () => CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS),
+      () => CLIPTextModelWithProjection.from_pretrained(CLIP_ID, CLIP_OPTIONS),
       async (model) => {
         if (cacheKey && textEmbedsCache.has(cacheKey)) {
           return textEmbedsCache.get(cacheKey)!;
@@ -191,7 +201,7 @@ async function createVisionModels() {
   const clipVision = (...args: Parameters<CLIPVisionModelWithProjection["_call"]>) =>
     withSingleModel(
       "clipVision",
-      () => CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS),
+      () => CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, CLIP_OPTIONS),
       (model) => model(...args),
     );
 
