@@ -184,7 +184,7 @@ async function createVisionModels() {
 
   // 1. Detector de objetos en subproceso efímero
   const detector = ((...args: Parameters<DetectorPipeline>) =>
-    runWorker("detector", args)) as DetectorPipeline;
+    runWorker("detector", args)) as unknown as DetectorPipeline;
 
   // 2. CLIP texto: agrupa llamadas consecutivas del mismo tick en 1 solo subproceso y cachea por input_ids
   const textEmbedsCache = new Map<string, ClipTextOutput>();
