@@ -54,6 +54,10 @@ async function clearCache() {
 function serializeValue(val: unknown): unknown {
   if (!val || typeof val !== "object") return val;
 
+  if (val instanceof URL) {
+    return val.toString();
+  }
+
   if (val instanceof Tensor) {
     const ctor = val.data.constructor.name;
     const raw = Array.from(val.data as ArrayLike<number | bigint>, (x) =>
@@ -75,6 +79,13 @@ function serializeValue(val: unknown): unknown {
       height: val.height,
       channels: val.channels,
       data: Array.from(val.data),
+    };
+  }
+
+  if (ArrayBuffer.isView(val)) {
+    return {
+      __type: "Uint8Array",
+      data: Array.from(new Uint8Array(val.buffer, val.byteOffset, val.byteLength)),
     };
   }
 
@@ -146,6 +157,7 @@ function runWorker<T>(task: WorkerTask, args: unknown): Promise<T> {
         child.on("close", (code) => {
           if (code !== 0) {
             const errText = Buffer.concat(stderrChunks).toString("utf8").trim();
+            process.stdout.write(`[worker:${task}] exit=${code} stderr=${errText}\n`);
             reject(new Error(`visionWorker (${task}) salió con código ${code}: ${errText}`));
             return;
           }
