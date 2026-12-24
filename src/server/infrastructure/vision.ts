@@ -25,25 +25,17 @@ const OBJECT_DETECTION_MODEL = "Xenova/yolos-tiny";
 const CLIP_ID = "Xenova/clip-vit-base-patch32";
 const DINOV2_MODEL_ID = "Xenova/dinov2-base";
 
-const BASE_SESSION_OPTIONS = {
-  intraOpNumThreads: 1,
-  interOpNumThreads: 1,
-  enableCpuMemArena: false,
-  enableMemPattern: false,
-  executionMode: "sequential" as const,
-  graphOptimizationLevel: "basic" as const,
-};
-
-// Mantiene detector y DINOv2 en q8 para no alterar los vectores de 768 dimensiones en pgvector
+// q8 usa menos RAM pico en CPU que q4 en onnxruntime-node (evita buffers de dequantización)
 const MODEL_OPTIONS = {
   dtype: "q8" as const,
-  session_options: BASE_SESSION_OPTIONS,
-};
-
-// CLIP solo clasifica/valida etiquetas; q4 recorta RAM sin afectar el ranking de DINOv2
-const CLIP_OPTIONS = {
-  dtype: "q4" as const,
-  session_options: BASE_SESSION_OPTIONS,
+  session_options: {
+    intraOpNumThreads: 1,
+    interOpNumThreads: 1,
+    enableCpuMemArena: false,
+    enableMemPattern: false,
+    executionMode: "sequential" as const,
+    graphOptimizationLevel: "basic" as const,
+  },
 };
 
 const IDLE_UNLOAD_MS = 2_000;
@@ -151,7 +143,7 @@ async function createVisionModels() {
   await clearCache();
   mem("procesadores listos");
 
-  // 1. Detector de objetos (baja resolución interna de 800/1333 a 320/512 para evitar pico OOM)
+  // 1. Detector de objetos (resolución interna 320/512 para evitar pico OOM)
   const detector = ((...args: Parameters<DetectorPipeline>) =>
     withSingleModel(
       "detector",
@@ -170,7 +162,7 @@ async function createVisionModels() {
       (model) => model(...args),
     )) as DetectorPipeline;
 
-  // 2. CLIP texto (reutiliza la sesión en el bucle de etiquetas y cachea cada resultado)
+  // 2. CLIP texto: guarda solo text_embeds (no last_hidden_state) para ahorrar RAM en las 37 etiquetas
   const textEmbedsCache = new Map<string, ClipTextOutput>();
 
   const clipTexto = (async (...args: Parameters<ClipTextCall>) => {
@@ -183,14 +175,16 @@ async function createVisionModels() {
 
     return withSingleModel(
       "clipTexto",
-      () => CLIPTextModelWithProjection.from_pretrained(CLIP_ID, CLIP_OPTIONS),
+      () => CLIPTextModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS),
       async (model) => {
         if (cacheKey && textEmbedsCache.has(cacheKey)) {
           return textEmbedsCache.get(cacheKey)!;
         }
         const result = await model(...args);
         if (cacheKey) {
-          textEmbedsCache.set(cacheKey, result);
+          const slim = { text_embeds: result.text_embeds } as ClipTextOutput;
+          textEmbedsCache.set(cacheKey, slim);
+          return slim;
         }
         return result;
       },
@@ -201,7 +195,7 @@ async function createVisionModels() {
   const clipVision = (...args: Parameters<CLIPVisionModelWithProjection["_call"]>) =>
     withSingleModel(
       "clipVision",
-      () => CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, CLIP_OPTIONS),
+      () => CLIPVisionModelWithProjection.from_pretrained(CLIP_ID, MODEL_OPTIONS),
       (model) => model(...args),
     );
 
